@@ -1,27 +1,35 @@
-# Hermes Go
+# Hermes Go · Android
 
-面向 Android 和 iOS 的 Hermes WebUI 移动端项目。目标是让手机连接已有的 Hermes WebUI 服务，采用简洁的对话界面，并让每个平台都能完成至少 95% 的基准功能。
+用 Flutter 在手机上与自己的 [Hermes WebUI](https://github.com/nesquena/hermes-webui) 对话。聊天、历史抽屉和输入区由 Flutter 绘制，右上角的 **WebUI** 打开同一台服务器的原版页面。现阶段只开发 Android。
 
-当前阶段为可行性评估。仓库保存可追溯的上游源码，尚未构建或发布 Hermes Go 安装包。
+![连接页、演示首页、深色对话和历史抽屉](docs/preview.png)
 
-## 评估结论
+*以上为 Flutter 组件测试渲染，采用本地中文字体及预设演示回复。设备效果随系统字体与版本而异。*
 
-**建议先复用 Android 和 iOS 原生容器，通过 WebUI 扩展打磨聊天、历史与输入体验。** 在可管理自托管服务器的前提下，先用 4–7 人日验证文件、语音、断线恢复和审批。双端达到预期功能覆盖的初估总量为 40–65 人日，包含验证阶段。工期、运行兼容性和实际覆盖率待确认。
+## 试用 V0.1
+
+1. 从 [GitHub Releases](https://github.com/a411763600/hermes-go/releases) 下载本项目的 Android 预览版 APK。需使用能访问私有仓库的账号。支持 Android 8.0 及以上，建议使用更新的 Android System WebView。
+2. 打开后可以点 **先试试本地演示**。演示仅使用预置文本，不会请求模型。关闭演示后清空示例会话。
+3. 真实连接请填写手机浏览器可以直接打开的可信 WebUI 首页，例如 `https://hermes.example.com/` 或带路径前缀的地址。省略协议默认使用 HTTPS。不要填写模型 API、Agent Gateway、管理员 Dashboard、带口令或令牌的链接。
+4. 按服务端要求在原网页登录。进入对话后，从左上角查看历史、按标题搜索或新建对话。生成时可停止，遇到审批和澄清提示时点右上角 **WebUI**，处理后返回聊天。
+5. 网络中断或发送状态不明时，先刷新会话确认结果。App 不自动重发消息。预览版的 WebUI 页面和 Flutter 使用同一个浏览器会话。
+
+**预览限制**　使用测试签名，后续构建如签名不同，需要卸载旧版再安装，先保存尚未发送的草稿。暂未实现原生选模型、附件、语音、独立审批卡和系统推送。WebUI 高级面板按服务器能力提供，跨站登录、下载和权限交互仍需适配。95% 是正式版验收目标，当前没有实测覆盖率。
+
+## 项目指南
 
 | 文档 | 用途 |
 | --- | --- |
-| [立项评估](docs/assessment.md) | 四条技术路线、移动界面目标、工期成本、授权和上架条件 |
-| [功能验收表](docs/features.md) | 149 项候选场景附源码依据，每端至少 142 项通过且 27 项核心全过 |
-| [上游升级与回退](docs/upgrade.md) | 版本账本、可复现的合并命令、回退演练和发布检查 |
+| [Android 预览版说明](docs/android-preview.md) | 连接、数据边界、功能限制、构建和验证方式 |
+| [功能验收表](docs/features.md) | 149 项候选场景附源码依据，正式版目标至少 142 项且 27 项核心全过 |
+| [上游升级与回退](docs/upgrade.md) | 三个上游目录的版本、合并命令和回退演练 |
+| [初始双端评估](docs/assessment.md) | 早期路线比较与估算，当前已选择 Android 优先、Flutter 聊天与网页混合方案 |
 
-## 代码来源
+## 代码边界
 
-| 目录 | 项目 | 在本项目中的用途 |
-| --- | --- | --- |
-| [upstream/webui](upstream/webui) | [nesquena/hermes-webui](https://github.com/nesquena/hermes-webui) | Web 前端、后端协议和功能验收基准 |
-| [upstream/android](upstream/android) | [hermes-webui/hermes-android](https://github.com/hermes-webui/hermes-android) | Android 原生容器参考 |
-| [upstream/ios](upstream/ios) | [hermes-webui/hermes-swift-ios](https://github.com/hermes-webui/hermes-swift-ios) | iPhone 原生容器参考 |
+- [lib/](lib) 维护 Flutter 界面、会话状态、连接和生命周期。原生工程在 [android/](android)。
+- [assets/hermes_bridge.js](assets/hermes_bridge.js) 负责同源请求、网页会话切换和 SSE 事件转换。无需安装服务器扩展。
+- [test/](test)、[tests_js/](tests_js)、[ci/](ci) 分别包含 Flutter 测试、桥接测试和模拟服务端到端检查。
+- [upstream/webui](upstream/webui)、[upstream/android](upstream/android)、[upstream/ios](upstream/ios) 为独立 Git subtree，保留上游 MIT 许可和第三方声明。三个参考目录均未作为完整应用打包进 APK。同步源码不会修改用户服务器。
 
-三个目录通过 Git subtree 独立引入，正常克隆即可获得完整快照。各自的 MIT 许可、版权声明与第三方声明随源文件保留。Hermes Go 为独立项目，与上游分别发布。
-
-本次已将 WebUI 从 `v0.52.797` 升级到 `f9245dd`，从 GitHub 重新克隆并验证了升级与回退。日后自有代码应与三个上游目录分开存放。同步源码不会修改已部署的服务器。
+Hermes Go 为独立项目，与上游分别发布。

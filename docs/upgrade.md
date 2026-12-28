@@ -12,7 +12,7 @@
 | [upstream/android](../upstream/android) | [hermes-webui/hermes-android · 08812cc](https://github.com/hermes-webui/hermes-android/commit/08812cc8720b209c857db9f3e8e887f8032a0005) | `de57240a0b2113e96e9e31a10c7d8415aeea3ac6` |
 | [upstream/ios](../upstream/ios) | [hermes-webui/hermes-swift-ios · 4edfac4](https://github.com/hermes-webui/hermes-swift-ios/commit/4edfac4da8c641933588ec2eba1acbb32ab71d6a) | `0aec3c7b32f2b77ca4fa0c8f58f7e661209e2b96` |
 | 用户服务器 | Hermes Agent、WebUI 实际版本、配置及状态目录 | **待确认**，未连接生产环境 |
-| Hermes Go | 界面扩展、Android 与 iOS 构建 | 尚未开发和签名 |
+| Hermes Go | 界面扩展、Android 与 iOS 构建 | Android V0.1 采用独立 Flutter 工程，详见[预览版记录](android-preview.md)。未开发 iOS |
 
 WebUI 的 `master` 有 [Unreleased 内容](../upstream/webui/CHANGELOG.md)，本仓库的基线用于审查和测试。发布时应另选经过验证的 WebUI 与 Agent 配对，按 [上游兼容性约定](../upstream/webui/README.md#compatibility) 一起固定。实际运行中的 UI 由连接的服务器提供。更新这里的 Git 快照不会部署服务器，不会给已安装 App 自动升级。
 
