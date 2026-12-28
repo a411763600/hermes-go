@@ -34,6 +34,16 @@ APK 只在 GitHub Actions 生成。首次发布前不应把第三方密钥、服
 3. [Android emulator check](../.github/workflows/smoke.yml) 可手动指定构建运行 ID。它下载相同 APK，校验摘要、在 GitHub Android 15 虚拟设备上安装，连接仅在该运行器可见的 [固定测试服务](../ci/fixture.py)。运行结果请查对应记录。该服务只返回固定文本与测试 Cookie，不会接触真实 Agent 或用户账号。
 4. [桥接测试](../tests_js/bridge.test.cjs) 还从本仓库上游快照读取原始页面 CSRF 处理逻辑，覆盖断线、重复事件、发送不重试及登录过期。[Flutter 测试](../test) 覆盖状态、输入、草稿、深浅色、历史与连接页。自动化测试数与正式版功能计数是两套指标。
 
+## 验证记录
+
+[构建 52268638387](https://github.com/a411763600/hermes-go/actions/runs/52268638387) 完成 22 项 Flutter 测试、14 项 JavaScript 桥接测试和 Android 打包。APK 使用 v2 测试签名，包含 arm64-v8a、armeabi-v7a 与 x86_64，文件大小 54,433,291 字节。
+
+[Android 15 模拟器运行 52272558006](https://github.com/a411763600/hermes-go/actions/runs/52272558006) 使用同一 APK。模拟器成功连接带测试 Cookie 的模拟服务，发送一条消息并接收流式回复，打开网页后再返回 Flutter 同一会话。计数为发送 1 次、流订阅 1 次、打开网页会话 1 次、读取快照 2 次。此验证不涉及真实模型、真实用户登录或实体手机。
+
+![Android 15 模拟器中的连接、聊天、切换网页和返回会话过程](android-emulator.png)
+
+SHA-256 为 `3c42129d2bd591532f86a50d8cb1289e1138696d00d166b9521fe6f30470725f`。
+
 ## 原版接口检查
 
 本次分别在 WebUI v0.52.797 和 f9245dd 的独立快照上运行 [check_webui.py](../ci/check_webui.py) 与 [check_webui.cjs](../ci/check_webui.cjs)。两个版本都通过服务识别、读取会话列表、新建空会话和读取同一会话四项校验。使用的是真实 WebUI 请求处理器与页面请求包装逻辑，浏览器环境由 Node 模拟。未调用任何真实模型，也没有测试用户自己的登录信息。
