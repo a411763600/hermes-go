@@ -1,0 +1,63 @@
+name: Android preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'tests_js/**'
+      - 'android/**'
+      - 'assets/**'
+      - 'pubspec.*'
+      - '.github/workflows/android.yml'
+permissions:
+  contents: read
+concurrency:
+  group: android-preview-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Flutter
+        shell: bash
+        run: |
+          git clone --quiet --depth 1 --branch 3.50.4 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = fd84ba6db81a704a5cc59ea539c3ecc244c930b3
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Test bridge and Flutter
+        run: |
+          node --test tests_js/bridge.test.cjs
+          dart analyze lib test
+          flutter test --no-pub
+      - name: Build signed preview APK
+        run: flutter build apk --release --no-pub
+      - name: Verify APK
+        shell: bash
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          cp build/app/outputs/flutter-apk/app-release.apk hermes-go-android.apk
+          "$tools/apksigner" verify --verbose --print-certs hermes-go-android.apk
+          "$tools/aapt" dump badging hermes-go-android.apk > badging.txt
+          grep -E '^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:|uses-permission:)' badging.txt
+          sha256sum hermes-go-android.apk > hermes-go-android.apk.sha256
+          cat hermes-go-android.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hermes-go-android
+          path: |
+            hermes-go-android.apk
+            hermes-go-android.apk.sha256
+          if-no-files-found: error
+          retention-days: 14

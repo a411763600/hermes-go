@@ -1,0 +1,410 @@
+// Android runs this asset in the user's top-level Hermes WebUI page.
+// The page owns authentication, cookies and same-origin CSRF handling.
+// Expose a small set of actions, never arbitrary URLs or raw API responses.
+(() => {
+  'use strict';
+  if (window !== window.top || window.HermesGo) return;
+
+  let active = null;
+  let ready = false;
+  let opening = false;
+  const post = data => window.HermesGoChannel.postMessage(JSON.stringify(data));
+  const present = v => typeof v === 'string' && v.trim().length > 0;
+  const state = () => typeof S === 'object' && S ? S : null;
+  const pageSession = () => state()?.session?.session_id || null;
+  const onLogin = () => Boolean(document.getElementById('login-form'));
+  const isApp = () => Boolean(window.__HERMES_CONFIG__ && document.getElementById('msg'));
+
+  class Failure extends Error {
+    constructor(message, login = false) {
+      super(message);
+      this.login = login;
+    }
+  }
+
+  const signedOut = () => new Failure('登录已过期，请在 WebUI 重新登录。', true);
+  const invalid = () => new Failure('服务返回的数据格式不受支持，请打开 WebUI 查看。');
+  function identifier(value) {
+    if (!present(value)) throw new Failure('缺少会话或回复标识。');
+    return value;
+  }
+
+  function endpoint(route, query) {
+    // Hermes sets <base> on deep links; preserve the reverse proxy's path prefix.
+    const url = new URL('api/' + route, document.baseURI);
+    if (url.origin !== location.origin || !/^https?:$/.test(url.protocol)) {
+      throw new Failure('页面与服务地址不一致，请检查 WebUI 入口。');
+    }
+    for (const [name, value] of Object.entries(query || {})) {
+      url.searchParams.set(name, value);
+    }
+    return url.href;
+  }
+
+  function checkResponse(res) {
+    if (res.status === 401) throw signedOut();
+    if (res.status === 403) throw new Failure('服务器拒绝了当前操作，请检查登录与权限。');
+    if (res.status === 409) throw new Failure('会话或任务状态已改变，请先刷新会话。');
+    if (res.status === 404) throw new Failure('未找到会话或接口，请检查 WebUI 版本和地址。');
+    if (!res.ok) throw new Failure('WebUI 请求失败（HTTP ' + res.status + '）。');
+  }
+
+  const options = {
+    credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+  };
+
+  async function api(route, {query, body, key} = {}) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 18000);
+    try {
+      const params = {...options, signal: controller.signal};
+      if (body) {
+        // Do not call WebUI's retrying api() helper. Each send is an explicit
+        // intent, including on older WebUI releases that ignore Idempotency-Key.
+        params.method = 'POST';
+        params.headers = {'Content-Type': 'application/json'};
+        if (key) params.headers['Idempotency-Key'] = key;
+        params.body = JSON.stringify(body);
+      }
+      const res = await window.fetch(endpoint(route, query), params);
+      checkResponse(res);
+      if (!res.headers.get('Content-Type')?.includes('application/json')) throw invalid();
+      const payload = await res.json();
+      if (!payload || typeof payload !== 'object' || payload.error) throw invalid();
+      return payload;
+    } catch (err) {
+      if (err instanceof Failure) throw err;
+      throw new Failure(route === 'chat/start'
+        ? '无法确认消息是否已发送，请先刷新会话，避免重复发送。'
+        : '未收到 WebUI 的有效响应，请检查网络与服务地址。');
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async function probe() {
+    const info = {ready: false, login: false, version: '', sessionId: null, activeProfile: null};
+    if (!isApp() && !onLogin()) return info;
+    const auth = await api('auth/status');
+    if (typeof auth.auth_enabled !== 'boolean' || typeof auth.logged_in !== 'boolean') {
+      throw invalid();
+    }
+    info.login = onLogin() || (auth.auth_enabled && !auth.logged_in);
+    info.ready = !info.login && isApp();
+    if (info.ready) {
+      const version = window.__HERMES_WEBUI_BUNDLE_VERSION__;
+      info.version = present(version) ? version : '';
+      info.sessionId = pageSession();
+      info.activeProfile = state()?.activeProfile || null;
+    }
+    return info;
+  }
+
+  function summary(row) {
+    if (!present(row?.session_id)) throw invalid();
+    const title = [row.display_title, row.title].find(present);
+    return {id: row.session_id, title: title || '新对话'};
+  }
+
+  function messageText(row) {
+    if (present(row.content)) return row.content;
+    if (Array.isArray(row.content)) {
+      const parts = row.content.map(part => {
+        if (typeof part === 'string') return part;
+        if (!['text', 'input_text', 'output_text'].includes(part?.type)) return '';
+        return present(part.text) ? part.text : present(part.content) ? part.content : '';
+      }).join('');
+      if (present(parts)) return parts;
+    }
+    return row._anchor_activity_scene?.final_answer || '';
+  }
+
+  function transcript(session) {
+    if (!Array.isArray(session.messages)) throw invalid();
+    const rows = session.messages.slice();
+    // Use WebUI's active-turn identity matcher when available. Older releases
+    // may store only pending_user_message until the answer is persisted.
+    if (session.active_stream_id && present(session.pending_user_message)
+        && session.pending_user_source !== 'delegation_wakeup') {
+      if (typeof getPendingSessionMessage === 'function') {
+        const pending = getPendingSessionMessage(session, rows);
+        if (pending) rows.push(pending);
+      } else {
+        const last = rows[rows.length - 1];
+        if (last?.role !== 'user' || messageText(last) !== session.pending_user_message) {
+          rows.push({role: 'user', content: session.pending_user_message});
+        }
+      }
+    }
+    const messages = [];
+    for (const row of rows) {
+      if (!['user', 'assistant'].includes(row?.role)
+          || row._source === 'delegation_wakeup' || row.recovery_control) continue;
+      if (typeof _messageIsRenderable === 'function' && !_messageIsRenderable(row)) continue;
+      const text = messageText(row);
+      if (present(text)) messages.push({role: row.role, text});
+      else if (row.attachments?.length) messages.push({role: row.role, text: '［附件，请在 WebUI 查看］'});
+    }
+    return messages;
+  }
+
+  async function open(sessionId) {
+    // Avoid disturbing existing drafts, editor contents or an in-flight switch.
+    if (!present(sessionId) || !state() || opening || typeof loadSession !== 'function'
+        || (typeof _loadingSessionId !== 'undefined' && _loadingSessionId)
+        || (typeof _previewHasUnsavedEdits === 'function' && _previewHasUnsavedEdits())
+        || state().pendingFiles?.length || document.getElementById('msg')?.value) {
+      return {opened: false};
+    }
+    opening = true;
+    try {
+      await loadSession(sessionId, {force: true, skipLineageResolve: true, keepStaleUntilLoaded: true});
+      return {opened: pageSession() === sessionId};
+    } catch (_) {
+      return {opened: false};
+    } finally {
+      opening = false;
+    }
+  }
+
+  function unwatch() {
+    // Detaching a viewer must NEVER cancel the server-side agent turn.
+    const watch = active;
+    active = null;
+    watch?.abort?.();
+  }
+
+  function notify(watch, event, text, extra) {
+    if (watch !== active) return;
+    // Coalesce adjacent deltas from a buffered/replayed chunk. One platform
+    // message per token can stall rendering when a large journal reattaches.
+    if (event === 'delta') {
+      watch.pendingText += text;
+      if (!watch.flush) watch.flush = setTimeout(() => flush(watch), 24);
+      return;
+    }
+    flush(watch);
+    if (event === 'done' || event === 'error') unwatch();
+    post({event, streamId: watch.streamId, sessionId: watch.sessionId, text, ...extra});
+  }
+
+  function flush(watch) {
+    if (watch.flush) clearTimeout(watch.flush);
+    watch.flush = null;
+    if (!watch.pendingText || active !== watch) return;
+    post({event: 'delta', streamId: watch.streamId, sessionId: watch.sessionId, text: watch.pendingText});
+    watch.pendingText = '';
+  }
+
+  function consume(watch, frame) {
+    if (active !== watch) return;
+    const {type, id, data} = frame;
+    if (!data.length) return;
+    const payload = JSON.parse(data.join('\n'));
+    if (payload.stream_id && payload.stream_id !== watch.streamId) return;
+    if (id) {
+      const prefix = watch.streamId + ':';
+      if (id.startsWith(prefix)) {
+        const seq = Number(id.slice(prefix.length));
+        if (Number.isSafeInteger(seq) && seq > 0) {
+          if (seq <= watch.seq) return;
+          watch.seq = seq;
+          watch.cursor = id;
+        }
+      }
+    }
+    if (type === 'token' && typeof payload.text === 'string') {
+      // If an older relay emits unnumbered tokens, a reconnect must settle
+      // from the server transcript rather than replaying an unknown prefix.
+      if (!id || watch.cursor !== id) watch.unnumbered = true;
+      notify(watch, 'delta', payload.text);
+    } else if (type === 'approval' || type === 'clarify') {
+      notify(watch, 'status', type === 'approval' ? '请在 WebUI 确认操作' : '请在 WebUI 回答追问');
+    } else if (type === 'tool') {
+      notify(watch, 'status', '正在使用工具…');
+    } else if (type === 'apperror' || type === 'error') {
+      notify(watch, 'error', '本次回复发生错误，请打开 WebUI 查看详情。');
+    } else if (type === 'done' || type === 'cancel' || type === 'stream_end') {
+      // A compressed session may now have a new id. Flutter reloads this
+      // server transcript instead of appending a duplicate answer from done.
+      const nextId = payload.session?.session_id;
+      notify(watch, 'done', '', {sessionId: present(nextId) ? nextId : watch.sessionId});
+    }
+  }
+
+  async function readStream(watch) {
+    const controller = new AbortController();
+    watch.abort = () => controller.abort();
+    let timeout;
+    const armTimeout = () => {
+      clearTimeout(timeout);
+      timeout = setTimeout(watch.abort, 35000);
+    };
+    armTimeout();
+    try {
+      const query = {stream_id: watch.streamId, replay: '1', after_seq: String(watch.seq)};
+      if (watch.cursor) query.after_event_id = watch.cursor;
+      const res = await window.fetch(endpoint('chat/stream', query), {
+        ...options, headers: {Accept: 'text/event-stream'}, signal: controller.signal,
+      });
+      checkResponse(res);
+      if (!res.headers.get('Content-Type')?.includes('text/event-stream') || !res.body) {
+        throw invalid();
+      }
+      // Read an SSE stream explicitly to handle HTTP 401, disable automatic
+      // browser reconnection and distinguish frame-local IDs from sticky IDs.
+      const decoder = new TextDecoder();
+      const reader = res.body.getReader();
+      let partial = '';
+      let frame = {data: []};
+      while (active === watch) {
+        const {done, value} = await reader.read();
+        if (done || active !== watch) return;
+        armTimeout();
+        const lines = (partial + decoder.decode(value, {stream: true})).split('\n');
+        partial = lines.pop();
+        for (const raw of lines) {
+          const line = raw.replace(/\r$/, '');
+          if (!line) {
+            consume(watch, frame);
+            if (watch !== active) return;
+            frame = {data: []};
+          } else if (line.startsWith('event:')) frame.type = line.slice(6).trim();
+          else if (line.startsWith('id:')) frame.id = line.slice(3).trim();
+          else if (line.startsWith('data:')) frame.data.push(line.slice(5).trimStart());
+        }
+      }
+    } finally {
+      clearTimeout(timeout);
+      controller.abort();
+    }
+  }
+
+  async function observe(watch) {
+    const delays = [1000, 2500, 5000, 10000];
+    let failures = 0;
+    while (active === watch) {
+      const previousSeq = watch.seq;
+      try {
+        if (failures) {
+          const status = await api('session/status', {query: {session_id: watch.sessionId}});
+          if (watch !== active) return;
+          if (status.session_id !== watch.sessionId) throw invalid();
+          if (status.active_stream_id !== watch.streamId) {
+            notify(watch, 'done', '');
+            return;
+          }
+        }
+        if (!watch.unnumbered) await readStream(watch);
+      } catch (err) {
+        if (watch !== active) return;
+        if (err instanceof Failure && err.login) {
+          ready = false;
+          notify(watch, 'error', err.message, {login: true});
+          return;
+        }
+      }
+      if (active !== watch) return;
+      if (watch.seq > previousSeq) failures = 0;
+      if (failures >= delays.length) {
+        notify(watch, 'error', '连接中断，任务可能仍在执行。请刷新会话查看结果。');
+        return;
+      }
+      notify(watch, 'status', '正在恢复连接…');
+      await new Promise(resolve => setTimeout(resolve, delays[failures++]));
+    }
+  }
+
+  async function perform(op, args) {
+    if (op === 'probe') {
+      const info = await probe();
+      ready = info.ready;
+      if (!ready) unwatch();
+      return info;
+    }
+    if (op === 'unwatch') {
+      if (!args.streamId || args.streamId === active?.streamId) unwatch();
+      return {};
+    }
+    if (onLogin()) throw signedOut();
+    if (!ready || !isApp()) throw new Failure('请先连接 Hermes WebUI。');
+    switch (op) {
+      case 'list': {
+        const data = await api('sessions', {query: {sidebar_source: 'webui', exclude_hidden: '1'}});
+        if (!Array.isArray(data.sessions)) throw invalid();
+        const sessions = data.sessions
+          .filter(s => present(s?.session_id) && !s.archived && !s.hidden && !s.is_cli_session)
+          .map(summary);
+        return {sessions, activeProfile: data.active_profile || null};
+      }
+      case 'new': {
+        const data = await api('session/new', {body: {}});
+        return summary(data.session);
+      }
+      case 'load': {
+        const sessionId = identifier(args.sessionId);
+        const {session} = await api('session', {query: {
+          session_id: sessionId, messages: '1', resolve_model: '0', msg_limit: '100',
+        }});
+        if (session?.session_id !== sessionId) throw invalid();
+        return {
+          ...summary(session), messages: transcript(session),
+          streamId: present(session.active_stream_id) ? session.active_stream_id : null,
+          truncated: Boolean(session._messages_truncated),
+          readOnly: Boolean(session.read_only || session.chat_read_only_reason),
+          activeProfile: session.profile || null,
+        };
+      }
+      case 'open':
+        return open(args.sessionId);
+      case 'send': {
+        const sessionId = identifier(args.sessionId);
+        if (!present(args.text) || typeof args.key !== 'string' || !/^[!-~]{1,200}$/.test(args.key)) {
+          throw new Failure('缺少消息内容或有效的发送标识。');
+        }
+        // Omitted model, provider, workspace and profile follow the stored
+        // session, never a potentially different tab's current selections.
+        const data = await api('chat/start', {key: args.key, body: {
+          session_id: sessionId, message: args.text, goal_continuation_id: '',
+        }});
+        if (!present(data.stream_id) || (data.session_id && data.session_id !== sessionId)) throw invalid();
+        return {streamId: data.stream_id};
+      }
+      case 'watch': {
+        const sessionId = identifier(args.sessionId);
+        const streamId = identifier(args.streamId);
+        unwatch();
+        active = {sessionId, streamId, seq: 0, cursor: '', unnumbered: false, pendingText: ''};
+        void observe(active);
+        return {};
+      }
+      case 'stop': {
+        const streamId = identifier(args.streamId);
+        if (active && (streamId !== active.streamId || args.sessionId !== active.sessionId)) {
+          throw new Failure('当前会话已切换，无法停止先前的回复。');
+        }
+        const data = await api('chat/cancel', {query: {stream_id: streamId}});
+        if (typeof data.cancelled !== 'boolean' || (data.stream_id && data.stream_id !== streamId)) throw invalid();
+        return {cancelled: data.cancelled};
+      }
+      default:
+        throw new Failure('当前版本不支持此操作。');
+    }
+  }
+
+  window.HermesGo = Object.freeze({
+    async request({id, op, args = {}}) {
+      try {
+        const data = await perform(op, args || {});
+        post({id, ok: true, data});
+      } catch (err) {
+        const failure = err instanceof Failure ? err : invalid();
+        if (failure.login || op === 'probe') {
+          ready = false;
+          unwatch();
+        }
+        post({id, ok: false, error: failure.message, login: failure.login});
+      }
+    },
+  });
+})();

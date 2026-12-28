@@ -10,3 +10,14 @@ keystore.properties
 local.properties
 xcuserdata/
 DerivedData/
+
+# Flutter workspace
+/.dart_tool/
+/.flutter-plugins*
+/.idea/
+*.iml
+/build/
+/coverage/
+/artifacts/
+/screenshots/
+**/generated_plugin_registrant.*
