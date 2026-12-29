@@ -162,8 +162,19 @@ def private_chat(server):
     assert result['opened'] == 0, result
 
     # Returning to the address retains only the public pin, not the login.
+    hide_keyboard()
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-    tap(find('连接服务器', scroll=True))
+    find('连接你的 Hermes')
+    # Android can restore the address field's focus and the IME when popping
+    # the chat route. On a small device the keyboard covers the connect button.
+    field = find('editor', edit=True)
+    assert '127.0.0.1:8788' in label(field)
+    hide_keyboard()
+    try:
+        tap(find('连接服务器', timeout=8))
+    except AssertionError:
+        tap(find('editor', edit=True))
+        adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
     find('登录 Hermes WebUI')
     capture('tls-relogin')
     second = server.stats()
