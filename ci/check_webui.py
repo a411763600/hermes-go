@@ -1,5 +1,6 @@
 """Run the app bridge against the pinned WebUI without a model or user data."""
 
+import base64
 import os
 from pathlib import Path
 import shutil
@@ -35,6 +36,10 @@ def check(home, *, private=False):
     os.environ.clear()
     os.environ.update(env)
     (home / "workspace").mkdir()
+    preview = home / ".hermes" / "cache" / "generated" / "images" / "preview_01.png"
+    preview.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "assets" / "hermes_go.png", preview)
+    image_path = base64.b64encode(preview.as_posix().encode()).decode("ascii")
     # Production boot creates this directory before session/update saves.
     (home / "webui" / "sessions").mkdir(parents=True)
     os.chdir(home)
@@ -58,12 +63,12 @@ def check(home, *, private=False):
         thread.start()
         try:
             if private:
-                print(f"READY {server.server_port} {fingerprint}", flush=True)
+                print(f"READY {server.server_port} {fingerprint} {image_path}", flush=True)
                 sys.stdin.readline()
                 return
             url = f"http://127.0.0.1:{server.server_port}/"
             subprocess.run(
-                [node, "ci/check_webui.cjs", url], cwd=ROOT,
+                [node, "ci/check_webui.cjs", url, image_path], cwd=ROOT,
                 env=env, check=True, timeout=45,
             )
         finally:

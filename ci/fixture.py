@@ -31,7 +31,10 @@ PAGE = b"""<!doctype html>
 </script></body></html>"""
 SESSION = {"session_id": "preview", "title": "Preview session", "profile": "default"}
 STREAM = "preview-stream"
-TOKENS = ("Hermes ", "bridge ", "OK")
+IMAGE = Path(__file__).resolve().parents[1].joinpath("assets/hermes_go.png").read_bytes()
+MEDIA_PATH = "/tmp/fixture/cache/generated/images/preview_01.png"
+SNAP = hashlib.sha256(IMAGE).hexdigest()
+TOKENS = ("ME", "DIA:" + MEDIA_PATH, "\n\nHermes ", "bridge ", "OK")
 MODEL_DATA = dict(active_provider="custom:fixture", default_model="standard", groups=[
     dict(provider="Preview", provider_id="custom:fixture",
          models=[dict(id="standard", label="Standard")],
@@ -67,7 +70,7 @@ class Fixture(ThreadingHTTPServer):
         self.created = self.finished = False
         self.model = "standard"
         self.provider = "custom:fixture"
-        self.counts = dict(sends=0, loads=0, watches=0, opened=0, logins=0, writes=0, auth_checks=0)
+        self.counts = dict(sends=0, loads=0, watches=0, opened=0, logins=0, writes=0, auth_checks=0, images=0, snapshots=0)
         self.lock = Lock()
         self.password = secrets.token_hex(8)
         self.cookie = 'hermes_go_fixture=demo'
@@ -161,6 +164,18 @@ class Handler(BaseHTTPRequestHandler):
                 and self.server.counts["sends"]):
             return self.stream()
         if query.get("session_id") == [SESSION["session_id"]] and self.server.created:
+            if url.path == "/api/media" and query.get("path") == [MEDIA_PATH]:
+                if "snap" in query and query["snap"] != [SNAP]:
+                    return self.reply({"error": "Unknown snapshot"}, 404)
+                with self.server.lock:
+                    self.server.counts["images"] += 1
+                    if "snap" in query:
+                        self.server.counts["snapshots"] += 1
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(IMAGE)))
+                self.end_headers()
+                return self.wfile.write(IMAGE)
             if url.path == "/api/fixture/open":
                 with self.server.lock:
                     self.server.counts["opened"] += 1
@@ -173,7 +188,8 @@ class Handler(BaseHTTPRequestHandler):
                     if self.server.counts["sends"]:
                         messages.append({"role": "user", "content": "hello"})
                     if self.server.finished:
-                        messages.append({"role": "assistant", "content": "".join(TOKENS)})
+                        messages.append({"role": "assistant", "content": "".join(TOKENS),
+                                         "_media_snapshots": {MEDIA_PATH: SNAP}})
                     running = self.server.counts["sends"] and not self.server.finished
                 row = dict(SESSION, messages=messages, active_stream_id=STREAM if running else None,
                            model=self.server.model, model_provider=self.server.provider)

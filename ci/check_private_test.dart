@@ -87,6 +87,14 @@ void main() {
       expect(loaded['input_tokens'], 0);
       expect(loaded['output_tokens'], 0);
       expect(loaded['messages'], isList);
+      final media = await api.call('media', {
+        'sessionId': created['id'],
+        'path': utf8.decode(base64Decode(info[3])),
+      });
+      expect(
+        fingerprint(media['bytes']),
+        fingerprint(await File('assets/hermes_go.png').readAsBytes()),
+      );
     },
   );
 }

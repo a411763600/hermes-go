@@ -11,15 +11,20 @@ async function check() {
   assert.ok(html.includes('id="msg"'), 'Missing WebUI composer');
   const config = html.match(/<script>(window\.__HERMES_CONFIG__=.*?)<\/script>/)[1];
   const csrf = html.match(/<script>(\(function\(\)\{\s*var cfg=window\.__HERMES_CONFIG__[\s\S]*?)<\/script>/)[1];
+  const image = [];
   const page = {
-    URL, Headers, AbortController, TextDecoder, navigator: {}, location: {origin},
+    URL, Headers, AbortController, TextDecoder, btoa, navigator: {}, location: {origin},
     document: {baseURI: base, getElementById: id => id === 'msg' ? {value: ''} : null},
     setTimeout, clearTimeout,
     fetch: async (url, opts) => {
       assert.equal(new URL(url).origin, origin);
       return fetch(url, opts);
     },
-    HermesGoChannel: {postMessage: msg => { page.result = JSON.parse(msg); }},
+    HermesGoChannel: {postMessage: msg => {
+      const frame = JSON.parse(msg);
+      if (frame.mediaId === 'media') image.push(Buffer.from(frame.part, 'base64'));
+      else page.result = frame;
+    }},
   };
   page.window = page.top = page;
   vm.createContext(page);
@@ -49,7 +54,12 @@ async function check() {
   assert.equal(loaded.model_provider,'custom');
   assert.equal(loaded.input_tokens,0);
   assert.equal(loaded.output_tokens,0);
-  console.log('WebUI integration passed: probe, list, models, new, update route, load, usage');
+  const path = Buffer.from(process.argv[3], 'base64').toString('utf8');
+  const media = await call('media', {sessionId:session.id, path});
+  const expected = fs.readFileSync('assets/hermes_go.png');
+  assert.equal(media.length, expected.length);
+  assert.ok(Buffer.concat(image).equals(expected), 'Image bytes changed');
+  console.log('WebUI integration passed: probe, list, models, new, update route, load, usage, media');
 }
 check().catch(e => {
   console.error(e.message);

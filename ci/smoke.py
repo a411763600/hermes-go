@@ -121,8 +121,18 @@ def chat(server, prefix=''):
         tap(find('发送', timeout=12))
     find('Hermes bridge OK')
     find('累计 1,500 Token')
+    preview = find('全屏查看图片', timeout=50)
+    time.sleep(1)
     capture(prefix + 'chat')
+    tap(preview)
+    find('关闭图片')
+    time.sleep(1)
+    capture(prefix + 'full')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    find('Hermes bridge OK')
+    find('全屏查看图片')
     result = server.stats()
+    assert result['snapshots'] >= 1 and result['images'] >= 1, result
     assert result['watches'] == result['sends'] == 1, result
     assert result['loads'] >= 1, result
 
@@ -241,6 +251,7 @@ def private_chat(server):
     find('Hermes bridge OK')
     find('累计 1,500 Token')
     assert server.stats()['logins'] == 1
+    find('全屏查看图片')
     capture('resumed')
 
     # A cold start verifies the certificate before using the opt-in login.
@@ -267,6 +278,11 @@ def private_chat(server):
 
 if __name__ == '__main__':
     Path('results').mkdir(exist_ok=True)
+    adb('shell', 'am', 'start', '-W', '-a', 'android.settings.APPLICATION_DETAILS_SETTINGS',
+        '-d', 'package:' + APP)
+    time.sleep(2)
+    capture('installed')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
     with serving(8787) as plain, serving(8788, secure=True) as secure:
         results = {'webview': webview(plain), 'pinned': private_chat(secure)}
         Path('results', 'counts.json').write_text(json.dumps(results, indent=2))
