@@ -68,9 +68,24 @@ void main() {
       final api = PrivateApi(session.request);
       addTearDown(api.dispose);
       expect((await api.call('list'))['sessions'], isList);
-      final created = await api.call('new');
+      expect((await api.call('models'))['groups'], isList);
+      final created = await api.call('new', {
+        'model': 'preview-small',
+        'model_provider': 'custom',
+      });
+      expect(created['model'], 'preview-small');
+      final changed = await api.call('setModel', {
+        'sessionId': created['id'],
+        'model': 'preview-large',
+        'model_provider': 'custom',
+      });
+      expect(changed['model'], 'preview-large');
       final loaded = await api.call('load', {'sessionId': created['id']});
       expect(loaded['id'], created['id']);
+      expect(loaded['model'], 'preview-large');
+      expect(loaded['model_provider'], 'custom');
+      expect(loaded['input_tokens'], 0);
+      expect(loaded['output_tokens'], 0);
       expect(loaded['messages'], isList);
     },
   );

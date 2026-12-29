@@ -35,6 +35,8 @@ def check(home, *, private=False):
     os.environ.clear()
     os.environ.update(env)
     (home / "workspace").mkdir()
+    # Production boot creates this directory before session/update saves.
+    (home / "webui" / "sessions").mkdir(parents=True)
     os.chdir(home)
     sys.dont_write_bytecode = True
     if private:

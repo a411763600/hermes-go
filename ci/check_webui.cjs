@@ -35,11 +35,21 @@ async function check() {
   }
   assert.equal((await call('probe')).ready, true);
   assert.ok(Array.isArray((await call('list')).sessions));
-  const session = await call('new');
+  assert.ok(Array.isArray((await call('models')).groups));
+  const session = await call('new', {model:'preview-small', model_provider:'custom'});
+  assert.equal(session.model,'preview-small');
+  const changed = await call('setModel', {
+    sessionId:session.id, model:'preview-large', model_provider:'custom',
+  });
+  assert.equal(changed.model, 'preview-large');
   const loaded = await call('load', {sessionId: session.id});
   assert.equal(loaded.id, session.id);
   assert.ok(Array.isArray(loaded.messages));
-  console.log('WebUI integration passed: probe, list, new, load');
+  assert.equal(loaded.model,'preview-large');
+  assert.equal(loaded.model_provider,'custom');
+  assert.equal(loaded.input_tokens,0);
+  assert.equal(loaded.output_tokens,0);
+  console.log('WebUI integration passed: probe, list, models, new, update route, load, usage');
 }
 check().catch(e => {
   console.error(e.message);
