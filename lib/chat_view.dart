@@ -5,9 +5,12 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'chat_controller.dart';
+import 'login_store.dart';
+import 'model_catalog.dart';
 
 part 'ui/conversation.dart';
 part 'ui/history.dart';
+part 'ui/model_picker.dart';
 
 class ChatView extends StatefulWidget {
   const ChatView({
@@ -15,17 +18,21 @@ class ChatView extends StatefulWidget {
     required this.chat,
     required this.onOpenWeb,
     required this.onConnections,
+    this.active = true,
   });
 
   final ChatController chat;
   final VoidCallback onOpenWeb;
   final VoidCallback onConnections;
+  final bool active;
 
   @override
   State<ChatView> createState() => _ChatViewState();
 }
 
 class _ChatViewState extends State<ChatView> {
+  final _scaffold = GlobalKey<ScaffoldState>();
+  Timer? _backWindow;
   final _input = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
@@ -59,6 +66,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    _backWindow?.cancel();
     chat.removeListener(_chatUpdated);
     _input.dispose();
     _focus.dispose();
@@ -152,7 +160,7 @@ class _ChatViewState extends State<ChatView> {
       if (mounted &&
           target == chat &&
           identity == chat.identityRevision &&
-          session == chat.activeId &&
+          (session == chat.activeId || session == null) &&
           chat.error != null &&
           chat.messages.length == before &&
           _input.text.isEmpty) {
@@ -185,140 +193,190 @@ class _ChatViewState extends State<ChatView> {
     }
   }
 
+  Future<void> _handleBack() async {
+    final scaffold = _scaffold.currentState;
+    if (scaffold?.isDrawerOpen == true) {
+      _backWindow?.cancel();
+      scaffold!.closeDrawer();
+      return;
+    }
+    if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+      _backWindow?.cancel();
+      FocusScope.of(context).unfocus();
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    if (_backWindow?.isActive != true) {
+      const window = Duration(seconds: 2);
+      _backWindow = Timer(window, () {});
+      messenger.removeCurrentSnackBar();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('再按一次返回键退到后台'), duration: window),
+      );
+      return;
+    }
+    _backWindow?.cancel();
+    messenger.removeCurrentSnackBar();
+    try {
+      await connectionChannel.invokeMethod<bool>('background');
+    } on PlatformException {
+      if (mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('请使用系统主页键返回桌面。')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return ListenableBuilder(
-      listenable: chat,
-      builder: (context, _) {
-        final idle = !chat.busy && !chat.streaming;
-        final empty = chat.messages.isEmpty;
-        final title = chat.activeId == null || chat.title.trim().isEmpty
-            ? 'Hermes Go'
-            : chat.title;
-        return Scaffold(
-          backgroundColor: colors.surface,
-          onDrawerChanged: (open) {
-            if (open) {
-              _focus.unfocus();
-              if (idle) unawaited(chat.refreshSessions());
-            }
-          },
-          drawer: _HistoryDrawer(
-            chat: chat,
-            onOpenWeb: _openWeb,
-            onNew: _newChat,
-            onConnections: widget.onConnections,
-          ),
-          appBar: AppBar(
-            surfaceTintColor: Colors.transparent,
-            backgroundColor: colors.surface,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            toolbarHeight: 60,
-            titleSpacing: 2,
-            centerTitle: false,
-            leading: Builder(
-              builder: (context) => IconButton(
-                tooltip: '历史对话',
-                onPressed: () => Scaffold.of(context).openDrawer(),
-                icon: const Icon(Icons.menu_rounded),
-              ),
-            ),
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurface,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (chat.demo)
-                  Text(
-                    '本地演示',
-                    style: TextStyle(fontSize: 12, color: colors.primary),
-                  ),
-              ],
-            ),
-            actions: [
-              TextButton.icon(
-                onPressed: _openWeb,
-                style: TextButton.styleFrom(
-                  foregroundColor: colors.onSurface,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                ),
-                icon: Icon(
-                  chat.demo ? Icons.link_rounded : Icons.language_rounded,
-                  size: 19,
-                ),
-                label: Text(chat.demo ? '连接' : 'WebUI'),
-              ),
-              IconButton(
-                tooltip: '新建对话',
-                onPressed: idle ? _newChat : null,
-                icon: const Icon(Icons.edit_square, size: 21),
-              ),
-              const SizedBox(width: 4),
-            ],
-          ),
-          body: SafeArea(
-            top: false,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 800),
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: empty
-                          ? (chat.busy || chat.streaming
-                                ? const Center(
-                                    child: CircularProgressIndicator.adaptive(),
-                                  )
-                                : _Welcome(
-                                    demo: chat.demo,
-                                    onPrompt: _choosePrompt,
-                                  ))
-                          : _conversation(),
-                    ),
-                    if (chat.error?.isNotEmpty == true)
-                      _ErrorNotice(
-                        message: chat.error!,
-                        onDismiss: chat.clearError,
-                        onRefresh: idle ? chat.refresh : null,
-                      )
-                    else if (chat.status?.isNotEmpty == true)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                        child: Text(
-                          chat.status!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: colors.onSurfaceVariant,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                    _Composer(
-                      input: _input,
-                      focus: _focus,
-                      streaming: chat.streaming,
-                      busy: chat.busy,
-                      onSend: _send,
-                      onStop: chat.stop,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
+    final guard = widget.active && !chat.demo;
+    return PopScope(
+      canPop: !guard,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && guard) unawaited(_handleBack());
       },
+      child: Listener(
+        onPointerDown: (_) => _backWindow?.cancel(),
+        child: ListenableBuilder(
+          listenable: chat,
+          builder: (context, _) {
+            final idle = !chat.busy && !chat.streaming;
+            final empty = chat.messages.isEmpty;
+            final title = chat.activeId == null || chat.title.trim().isEmpty
+                ? 'Hermes Go'
+                : chat.title;
+            return Scaffold(
+              key: _scaffold,
+              backgroundColor: colors.surface,
+              onDrawerChanged: (open) {
+                if (open) {
+                  _focus.unfocus();
+                  if (idle) unawaited(chat.refreshSessions());
+                }
+              },
+              drawer: _HistoryDrawer(
+                chat: chat,
+                onOpenWeb: _openWeb,
+                onNew: _newChat,
+                onConnections: widget.onConnections,
+              ),
+              appBar: AppBar(
+                surfaceTintColor: Colors.transparent,
+                backgroundColor: colors.surface,
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                toolbarHeight: 60,
+                titleSpacing: 2,
+                centerTitle: false,
+                leading: Builder(
+                  builder: (context) => IconButton(
+                    tooltip: '历史对话',
+                    onPressed: () => Scaffold.of(context).openDrawer(),
+                    icon: const Icon(Icons.menu_rounded),
+                  ),
+                ),
+                title: !chat.demo
+                    ? _ChatHeading(chat)
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              color: colors.onSurface,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (chat.demo)
+                            Text(
+                              '本地演示',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colors.primary,
+                              ),
+                            ),
+                        ],
+                      ),
+                actions: [
+                  TextButton.icon(
+                    onPressed: _openWeb,
+                    style: TextButton.styleFrom(
+                      foregroundColor: colors.onSurface,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    icon: Icon(
+                      chat.demo ? Icons.link_rounded : Icons.language_rounded,
+                      size: 19,
+                    ),
+                    label: Text(chat.demo ? '连接' : 'WebUI'),
+                  ),
+                  IconButton(
+                    tooltip: '新建对话',
+                    onPressed: idle ? _newChat : null,
+                    icon: const Icon(Icons.edit_square, size: 21),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+              ),
+              body: SafeArea(
+                top: false,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 800),
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: empty
+                              ? (chat.busy || chat.streaming
+                                    ? const Center(
+                                        child:
+                                            CircularProgressIndicator.adaptive(),
+                                      )
+                                    : _Welcome(
+                                        demo: chat.demo,
+                                        onPrompt: _choosePrompt,
+                                      ))
+                              : _conversation(),
+                        ),
+                        if (chat.error?.isNotEmpty == true)
+                          _ErrorNotice(
+                            message: chat.error!,
+                            onDismiss: chat.clearError,
+                            onRefresh: idle ? chat.refresh : null,
+                          )
+                        else if (chat.status?.isNotEmpty == true)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                            child: Text(
+                              chat.status!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        _Composer(
+                          input: _input,
+                          focus: _focus,
+                          streaming: chat.streaming,
+                          busy: chat.busy,
+                          onSend: _send,
+                          onStop: chat.stop,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 

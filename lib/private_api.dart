@@ -8,11 +8,16 @@ import 'chat_controller.dart';
 
 /// The transport sends this key in Idempotency-Key, not in the JSON payload.
 class PrivateChatBody extends UnmodifiableMapView<String, dynamic> {
-  PrivateChatBody(this.idempotencyKey, String sessionId, String message)
-    : super({
+  PrivateChatBody(
+    this.idempotencyKey,
+    String sessionId,
+    String message,
+    Json route,
+  ) : super({
         'session_id': sessionId,
         'message': message,
         'goal_continuation_id': '',
+        ...route,
       });
 
   final String idempotencyKey;
@@ -24,6 +29,25 @@ String? _text(Object? value) =>
     value is String && value.trim().isNotEmpty ? value : null;
 
 String _id(Object? value) => _text(value) ?? (throw _invalid);
+
+Json _route(Json args) => {
+  if (_text(args['model']) != null) ...{
+    'model': args['model'],
+    'model_provider': _text(args['model_provider']),
+  },
+};
+
+Json _details(Json row) => {
+  ..._route(row),
+  for (final field in const [
+    'input_tokens',
+    'output_tokens',
+    'total_tokens',
+    'cache_read_tokens',
+    'cache_write_tokens',
+  ])
+    if (row[field] is num || row[field] is String) field: row[field],
+};
 
 Json _summary(Json row) => {
   'id': _id(row['session_id']),
@@ -141,6 +165,20 @@ class PrivateApi implements HermesApi {
   Future<Json> call(String op, [Json args = const {}]) async {
     if (_closed) throw '连接已关闭。';
     switch (op) {
+      case 'models':
+        return _json('api/models');
+      case 'live':
+        final provider = Uri.encodeQueryComponent(_id(args['provider']));
+        return _json('api/models/live?provider=$provider');
+      case 'setModel':
+        final id = _id(args['sessionId']);
+        if (_route(args).isEmpty) throw _invalid;
+        final session = (await _json('api/session/update', {
+          'session_id': id,
+          ..._route(args),
+        }))['session'];
+        if (session is! Json || session['session_id'] != id) throw _invalid;
+        return {..._summary(session), ..._details(session)};
       case 'list':
         final result = await _json(
           'api/sessions?sidebar_source=webui&exclude_hidden=1',
@@ -159,9 +197,12 @@ class PrivateApi implements HermesApi {
           ],
         };
       case 'new':
-        final session = (await _json('api/session/new', {}))['session'];
+        final session = (await _json(
+          'api/session/new',
+          _route(args),
+        ))['session'];
         if (session is! Json) throw _invalid;
-        return _summary(session);
+        return {..._summary(session), ..._details(session)};
       case 'load':
         final id = _id(args['sessionId']);
         final encoded = Uri.encodeQueryComponent(id);
@@ -173,6 +214,7 @@ class PrivateApi implements HermesApi {
         if (session is! Json || session['session_id'] != id) throw _invalid;
         return {
           ..._summary(session),
+          ..._details(session),
           'messages': _transcript(session),
           'activeProfile': _text(session['profile']),
           'streamId': _text(session['active_stream_id']),
@@ -190,7 +232,7 @@ class PrivateApi implements HermesApi {
         // No automatic write retries, including on servers without key support.
         final data = await _json(
           'api/chat/start',
-          PrivateChatBody(key, id, _id(args['text'])),
+          PrivateChatBody(key, id, _id(args['text']), _route(args)),
         );
         if (data['session_id'] != null && data['session_id'] != id) {
           throw _invalid;

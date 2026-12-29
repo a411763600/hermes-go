@@ -29,9 +29,11 @@ class ServerView extends StatefulWidget {
     super.key,
     required this.endpoint,
     required this.onConnected,
+    this.onNativeLogin,
   });
   final Uri endpoint;
   final Future<void> Function() onConnected;
+  final VoidCallback? onNativeLogin;
   @override
   State<ServerView> createState() => _ServerViewState();
 }
@@ -63,7 +65,11 @@ class _ServerViewState extends State<ServerView> with WidgetsBindingObserver {
     try {
       _page = WebViewController();
       _api = WebApi(_page, widget.endpoint, _expired);
-      _chat = ChatController(_api, widget.endpoint.authority);
+      _chat = ChatController(
+        _api,
+        widget.endpoint.authority,
+        endpoint: widget.endpoint,
+      );
       _started = true;
       WidgetsBinding.instance.addObserver(this);
       unawaited(_configure());
@@ -463,6 +469,7 @@ class _ServerViewState extends State<ServerView> with WidgetsBindingObserver {
             excluding: _web,
             child: ChatView(
               chat: _chat,
+              active: !_web,
               onOpenWeb: _showWeb,
               onConnections: _exit,
             ),
@@ -520,6 +527,13 @@ class _ServerViewState extends State<ServerView> with WidgetsBindingObserver {
                   children: [
                     if (_connecting || _switching)
                       const LinearProgressIndicator(minHeight: 2),
+                    if (_state == _PageState.login &&
+                        widget.onNativeLogin != null)
+                      TextButton.icon(
+                        onPressed: widget.onNativeLogin,
+                        icon: const Icon(Icons.lock_outline_rounded, size: 18),
+                        label: const Text('在 App 内登录并选择是否记住密码'),
+                      ),
                     if (_warning != null)
                       Material(
                         color: Theme.of(context).colorScheme.errorContainer,

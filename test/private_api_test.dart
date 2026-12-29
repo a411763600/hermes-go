@@ -57,6 +57,59 @@ String _frame(int n, String event, Json data) =>
     'id: reply:$n\r\nevent: $event\r\ndata: ${jsonEncode(data)}\r\n\r\n';
 
 void main() {
+  test('native model routes are provider-specific and usage comes from the full session', () async {
+    const choice = {'model': 'alpha', 'model_provider': 'custom:one'};
+    final api = PrivateApi((path, body) async {
+      if (path == 'api/models') return _Response.json({'groups': []});
+      if (path.startsWith('api/models/live?')) {
+        expect(Uri.parse(path).queryParameters['provider'], 'custom:one');
+        return _Response.json({
+          'models': ['alpha'],
+        });
+      }
+      if (path == 'api/session/new') expect(body, choice);
+      if (path == 'api/session/update') {
+        expect(body, {'session_id': 'one', ...choice});
+      }
+      if (path == 'api/chat/start') {
+        expect(body!['model'], 'alpha');
+        expect(body['model_provider'], 'custom:one');
+        return _Response.json({'stream_id': 'stream'});
+      }
+      return _Response.json({
+        'session': {
+          'session_id': 'one',
+          ...choice,
+          'messages': [],
+          'input_tokens': 101,
+          'output_tokens': 23,
+          'cache_read_tokens': 50,
+        },
+      });
+    });
+    addTearDown(api.dispose);
+    expect((await api.call('models'))['groups'], isEmpty);
+    expect((await api.call('live', {'provider': 'custom:one'}))['models'], [
+      'alpha',
+    ]);
+    expect((await api.call('new', choice))['model'], 'alpha');
+    expect(
+      (await api.call('setModel', {..._turn, ...choice}))['model_provider'],
+      'custom:one',
+    );
+    await api.call('send', {
+      ..._turn,
+      ...choice,
+      'key': 'unit-1',
+      'text': 'hello',
+    });
+    final data = await api.call('load', _turn);
+    expect(
+      [data['input_tokens'], data['output_tokens'], data['cache_read_tokens']],
+      [101, 23, 50],
+    );
+  });
+
   test('filter and project sessions, pending rows, attachments and read-only metadata', () async {
     final paths = <String>[];
     final api = PrivateApi((path, body) async {

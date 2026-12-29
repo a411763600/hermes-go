@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'model_catalog.dart';
+
 typedef Json = Map<String, dynamic>;
 
 abstract interface class HermesApi {
@@ -23,11 +25,16 @@ class ChatSession {
 }
 
 class ChatController extends ChangeNotifier {
-  ChatController(HermesApi api, this.serverLabel) : _api = api {
+  ChatController(HermesApi api, this.serverLabel, {this.endpoint})
+    : _api = api {
     _subscription = api.events.listen(_event);
   }
-  ChatController.demoMode() : _api = null, serverLabel = '本地演示';
+  ChatController.demoMode()
+    : _api = null,
+      endpoint = null,
+      serverLabel = '本地演示';
   final HermesApi? _api;
+  final Uri? endpoint;
   final String serverLabel;
   bool get demo => _api == null;
   StreamSubscription<Json>? _subscription;
@@ -42,6 +49,23 @@ class ChatController extends ChangeNotifier {
   String? _stream;
   String? _stopping;
   String? _profile;
+  ModelCatalog? catalog;
+  ModelMemory? _memory;
+  ModelChoice? _preferred;
+  ModelChoice? _sessionModel;
+  SessionUsage usage = const SessionUsage();
+  ModelChoice? get currentModel {
+    final active = activeId == null ? _preferred : _sessionModel;
+    if (active == null) return activeId == null ? catalog?.fallback : null;
+    return catalog?.resolve(active) ?? active;
+  }
+
+  bool get canChoose =>
+      !demo && !busy && !streaming && !_readOnly && !_uncertain;
+  bool loadingModels = false;
+  String? modelWarning;
+  int _modelEpoch = 0;
+  Future<void>? _restoring;
   bool _readOnly = false;
   bool _uncertain = false;
   bool busy = false;
@@ -89,6 +113,8 @@ class ChatController extends ChangeNotifier {
     _leaveStream();
     messages = [];
     activeId = null;
+    _sessionModel = null;
+    usage = const SessionUsage();
     title = '新对话';
     error = status = null;
     _readOnly = _uncertain = false;
@@ -99,6 +125,8 @@ class ChatController extends ChangeNotifier {
     if (busy && activeId != null) _uncertain = true;
     _epoch++;
     _listEpoch++;
+    _modelEpoch++;
+    loadingModels = false;
     busy = false;
     _leaveStream();
   }
@@ -108,6 +136,10 @@ class ChatController extends ChangeNotifier {
     suspend();
     sessions = [];
     _profile = null;
+    _memory = null;
+    _preferred = null;
+    catalog = null;
+    modelWarning = null;
     newChat();
   }
 
@@ -126,10 +158,17 @@ class ChatController extends ChangeNotifier {
       final reply = await _api!.call('list');
       if (_disposed || ticket != _listEpoch) return;
       final profile = reply['activeProfile'] as String?;
-      if (_profile != null && profile != null && profile != _profile) {
+      if ((_memory != null || _profile != null) && profile != _profile) {
         clearIdentity();
       }
       _profile = profile;
+      if (endpoint != null) {
+        if (_memory == null) {
+          final memory = _memory = ModelMemory(endpoint!, profile);
+          _restoring = _restoreModel(memory);
+        }
+        if (catalog == null) unawaited(refreshModels());
+      }
       sessions = [
         for (final row in reply['sessions'] as List)
           ChatSession(row['id'], row['title']),
@@ -139,6 +178,99 @@ class ChatController extends ChangeNotifier {
       error = e.toString();
     }
     _emit();
+  }
+
+  Future<void> _restoreModel(ModelMemory memory) async {
+    try {
+      final last = await memory.read();
+      if (!_disposed &&
+          memory == _memory &&
+          _preferred == null &&
+          last != null) {
+        _preferred = last;
+        _emit();
+      }
+    } catch (_) {
+      // A broken preference must not prevent the user from connecting.
+    }
+  }
+
+  Future<void> refreshModels() async {
+    if (demo || _disposed || loadingModels) return;
+    final ticket = ++_modelEpoch;
+    bool valid() => !_disposed && ticket == _modelEpoch;
+    loadingModels = true;
+    modelWarning = null;
+    _emit();
+    try {
+      final data = await _api!.call('models');
+      if (!valid()) return;
+      final base = ModelCatalog.parse(data);
+      catalog = base;
+      _emit();
+      if (base.active.isNotEmpty) {
+        try {
+          final live = await _api.call('live', {'provider': base.active});
+          if (!valid()) return;
+          if (live['models'] is List) {
+            catalog = ModelCatalog.parse(data, live: live['models']);
+          }
+        } catch (_) {
+          if (valid()) modelWarning = '实时列表暂不可用，当前显示 WebUI 已返回的模型。';
+        }
+      }
+      if (valid() && catalog!.choices.isEmpty) {
+        modelWarning = '服务器没有返回可选模型，请检查 WebUI 配置。';
+      }
+    } catch (_) {
+      if (valid()) modelWarning = '无法刷新模型，请检查服务器后重试。';
+    } finally {
+      if (valid()) {
+        loadingModels = false;
+        _emit();
+      }
+    }
+  }
+
+  Future<void> chooseModel(ModelChoice choice) async {
+    if (!canChoose || _disposed || catalog?.resolve(choice) == null) return;
+    final ticket = ++_epoch;
+    final id = activeId;
+    busy = true;
+    error = null;
+    _emit();
+    try {
+      if (id != null) {
+        final data = await _api!.call('setModel', {
+          'sessionId': id,
+          ...choice.route,
+        });
+        if (!_current(ticket)) return;
+        final returned = ModelChoice.fromSession(data);
+        if (data['id'] != id ||
+            returned == null ||
+            !(catalog?.resolve(returned) ?? returned).same(choice)) {
+          throw '未确认模型切换';
+        }
+        _sessionModel = returned;
+      }
+      _preferred = choice;
+      try {
+        await _memory?.write(choice);
+      } catch (_) {
+        if (_current(ticket)) error = '已切换模型，但无法记住下次选择。';
+      }
+    } catch (_) {
+      if (_current(ticket)) {
+        _uncertain = id != null;
+        error = '服务器未确认模型切换，请刷新会话后重试。';
+      }
+    } finally {
+      if (_current(ticket)) {
+        busy = false;
+        _emit();
+      }
+    }
   }
 
   Future<void> refresh() async {
@@ -187,6 +319,8 @@ class ChatController extends ChangeNotifier {
         ChatMessage(msg['role'], msg['text']),
     ];
     activeId = data['id'];
+    _sessionModel = ModelChoice.fromSession(data);
+    usage = SessionUsage.fromSession(data);
     messages = loaded;
     title = data['title'];
     _readOnly = data['readOnly'] == true;
@@ -241,11 +375,28 @@ class ChatController extends ChangeNotifier {
     var posted = false;
     try {
       if (activeId == null) {
-        final created = await _api!.call('new');
+        if (_restoring != null) await _restoring;
+        if (!_current(ticket)) return;
+        final selected = _preferred;
+        if (selected != null &&
+            catalog != null &&
+            catalog!.resolve(selected) == null &&
+            !loadingModels) {
+          throw '已记住的模型当前不可用，请重新选择模型。';
+        }
+        final created = await _api!.call('new', selected?.route ?? const {});
         if (!_current(ticket)) return;
         activeId = created['id'];
+        final confirmed = ModelChoice.fromSession(created);
+        _sessionModel = confirmed ?? selected;
+        usage = SessionUsage.fromSession(created);
         title = String.fromCharCodes(text.runes.take(26));
         sessions = [ChatSession(activeId!, title), ...sessions];
+        if (selected != null &&
+            confirmed != null &&
+            !(catalog?.resolve(confirmed) ?? confirmed).same(selected)) {
+          throw '服务器采用了其他模型，消息未发送。请核对模型后再发送。';
+        }
       }
       messages = [...messages, ChatMessage('user', text)];
       _emit();
@@ -254,6 +405,7 @@ class ChatController extends ChangeNotifier {
         'sessionId': activeId,
         'text': text,
         'key': 'go-${_key()}',
+        ...?_sessionModel?.route,
       });
       if (!_current(ticket)) return;
       await _watch(data['streamId'], ticket);

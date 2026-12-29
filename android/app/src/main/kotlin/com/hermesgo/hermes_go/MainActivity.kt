@@ -7,10 +7,18 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val selectCertificate = 6297
     private var pending: MethodChannel.Result? = null
+    private val vault by lazy { LoginVault(applicationContext) }
+    private val worker = Executors.newSingleThreadExecutor()
+
+    override fun onDestroy() {
+        worker.shutdown()
+        super.onDestroy()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -18,6 +26,18 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 try {
                     when (call.method) {
+                        "background" -> result.success(moveTaskToBack(true))
+                        "vault" -> {
+                            val args = call.arguments as Map<*, *>
+                            worker.execute {
+                                try {
+                                    val value = vault.handle(args["action"] as String, args)
+                                    runOnUiThread { result.success(value) }
+                                } catch (_: Exception) {
+                                    runOnUiThread { result.error("vault", null, null) }
+                                }
+                            }
+                        }
                         "certificate" -> {
                             if (pending != null) {
                                 result.error("busy", null, null)

@@ -8,6 +8,8 @@ import 'certificate.dart';
 import 'chat_controller.dart';
 import 'chat_view.dart';
 import 'connection_view.dart';
+import 'login_store.dart';
+import 'model_catalog.dart';
 import 'web_api.dart';
 
 const serverKey = 'hermes.server.v1';
@@ -62,20 +64,32 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
   final _address = TextEditingController();
   String? _error;
   bool _saved = false;
+  bool _opening = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_restore());
+    unawaited(_restore(launch: true));
   }
 
-  Future<void> _restore() async {
+  Future<void> _restore({bool launch = false}) async {
     try {
       final value = await SharedPreferencesAsync().getString(serverKey);
       final pins = await CertificateStore.keys();
       if (!mounted) return;
       if (value != null && _address.text.isEmpty) _address.text = value;
       setState(() => _saved = value != null || pins.isNotEmpty);
+      if (launch && value != null && _address.text == value && !_opening) {
+        final endpoint = parseServer(value);
+        if (endpoint.scheme == 'https' &&
+            await LoginStore(endpoint).autoLaunch() &&
+            mounted &&
+            !_opening &&
+            _address.text == value &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          await _connect();
+        }
+      }
     } catch (_) {
       // A failure to read previous preferences must not block a new connection.
     }
@@ -88,27 +102,57 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
   }
 
   Future<void> _forget() async {
+    LoginStore? selected;
+    try {
+      final uri = parseServer(_address.text);
+      if (uri.scheme == 'https') {
+        final store = LoginStore(uri);
+        if (await store.hasPassword()) selected = store;
+      }
+    } catch (_) {
+      // Clearing all credentials also works with an incomplete address.
+    }
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('清除本机连接？'),
         content: const Text(
-          '移除已记住的地址、所有已核对的证书指纹和本应用的 WebView Cookie。服务器上的对话会保留。',
+          '删除本机保存的所有网页登录密码、自动登录设置、默认模型、地址、证书指纹及 WebView Cookie。服务器上的对话会保留。',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('取消'),
           ),
+          if (selected != null)
+            TextButton(
+              onPressed: () async {
+                try {
+                  await selected!.remove();
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('已删除此地址的密码并关闭自动登录。')),
+                    );
+                  }
+                } catch (_) {
+                  if (mounted) setState(() => _error = '清除失败，请重试。');
+                }
+                if (ctx.mounted) Navigator.pop(ctx, false);
+              },
+              child: const Text('仅删除此地址的密码'),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('清除'),
+            child: const Text('全部清除'),
           ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
     try {
+      await LoginStore.clear();
+      await ModelMemory.clear();
       await CertificateStore.clear();
       await SharedPreferencesAsync().remove(serverKey);
       await WebViewCookieManager().clearCookies();
@@ -124,6 +168,16 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
   }
 
   Future<void> _connect() async {
+    if (_opening || !mounted) return;
+    _opening = true;
+    try {
+      await _openAddress();
+    } finally {
+      _opening = false;
+    }
+  }
+
+  Future<void> _openAddress() async {
     FocusScope.of(context).unfocus();
     final Uri endpoint;
     try {

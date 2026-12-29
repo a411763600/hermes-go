@@ -74,8 +74,9 @@ bool validNow(X509Certificate leaf) {
 Future<VerifiedServer?> inspectServer(
   Uri server,
   String? saved,
-  void Function() connected,
-) async {
+  void Function() connected, {
+  void Function(VerifiedServer)? systemTrusted,
+}) async {
   final tcp = await Socket.connect(
     server.host,
     server.port,
@@ -106,7 +107,16 @@ Future<VerifiedServer?> inspectServer(
     (tls ?? tcp).destroy();
   }
   if (!validNow(leaf)) throw '证书已过期或尚未生效，请检查设备时间和服务器证书。';
-  if (saved == null && rejected == null) return null;
+  if (saved == null && rejected == null) {
+    systemTrusted?.call(
+      VerifiedServer._(
+        server,
+        fingerprint(leaf.der),
+        SecurityContext.defaultContext,
+      ),
+    );
+    return null;
+  }
   if (saved != fingerprint(leaf.der)) {
     throw CertificateReview(leaf, saved != null);
   }
@@ -120,6 +130,7 @@ class VerifiedServer {
   VerifiedServer._(this.endpoint, this._hash, this._context);
   final Uri endpoint;
   final String _hash;
+  String get certificateId => _hash;
   final SecurityContext _context;
 
   static Future<VerifiedServer> verify(

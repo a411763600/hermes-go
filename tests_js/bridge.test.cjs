@@ -152,6 +152,33 @@ test('list/new/load filter unsupported rows and preserve recent text and media h
   assert.doesNotMatch(JSON.stringify(f.output), /private/);
 });
 
+test('model routes, provider catalogs, and cumulative counters survive the WebView bridge', async () => {
+  const route = {model:'same',model_provider:'custom:one'};
+  const row = {session_id:'one',...route,input_tokens:1200,output_tokens:345,cache_read_tokens:700,messages:[]};
+  const f = fake({
+    models: () => json({active_provider:'custom:one',groups:[{
+      provider_id:'custom:one',models:[{id:'first'}], extra_models:[{id:'same'}],
+    }]}),
+    'models/live': () => json({models:[{id:'latest',label:'Latest'}]}),
+    'session/new': () => json({session:row}),
+    'session/update': () => json({session:row}),
+    'chat/start': () => json({stream_id:'stream'}),
+    session: () => json({session:row}),
+  });
+  await f.get('probe');
+  equal((await f.get('models')).groups[0].extra_models[0].id,'same');
+  equal((await f.get('live',{provider:'custom:one'})).models[0].id,'latest');
+  equal(f.calls.at(-1).url.searchParams.get('provider'),'custom:one');
+  await f.get('new',route);
+  equal(JSON.parse(f.calls.at(-1).params.body),route);
+  await f.get('setModel',{...turn,...route});
+  equal(JSON.parse(f.calls.at(-1).params.body),{session_id:'one',...route});
+  await f.get('send',{...send,...route});
+  equal(JSON.parse(f.calls.at(-1).params.body).model_provider,'custom:one');
+  const current = await f.get('load',turn);
+  equal([current.model,current.input_tokens,current.output_tokens,current.cache_read_tokens],['same',1200,345,700]);
+});
+
 test('401 clears readiness, mismatched sessions and arbitrary ops are rejected', async () => {
   const f = fake({
     session: () => json({session: {session_id: 'other', messages: []}}),

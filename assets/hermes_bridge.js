@@ -320,6 +320,19 @@
     }
   }
 
+  const route = row => present(row.model)
+    ? {model: row.model, model_provider: present(row.model_provider) ? row.model_provider : null}
+    : {};
+  function details(session) {
+    const data = route(session);
+    for (const name of ['input_tokens','output_tokens','total_tokens','cache_read_tokens','cache_write_tokens']) {
+      if (['number', 'string'].includes(typeof session[name])) data[name] = session[name];
+    }
+    return data;
+  }
+  const choices = rows => Array.isArray(rows) ? rows.flatMap(m =>
+    present(m) ? [m] : present(m?.id) ? [{id:m.id, label:present(m.label) ? m.label : m.id}] : []) : [];
+
   async function perform(op, args, id) {
     if (op === 'probe') {
       const info = await probe();
@@ -334,6 +347,28 @@
     if (onLogin()) throw signedOut();
     if (!ready || !isApp()) throw new Failure('请先连接 Hermes WebUI。');
     switch (op) {
+      case 'models': {
+        const data = await api('models');
+        const groups = Array.isArray(data.groups) ? data.groups.filter(Boolean).map(g => ({
+          provider: g.provider, provider_id: g.provider_id,
+          models: choices(g.models), extra_models: choices(g.extra_models),
+        })) : [];
+        const badges = Object.fromEntries(Object.entries(data.configured_model_badges || {})
+          .map(([name,b]) => [name,{provider:b?.provider}]));
+        return {groups, active_provider:data.active_provider, default_model:data.default_model,
+          configured_model_badges:badges};
+      }
+      case 'live': {
+        const data = await api('models/live', {query:{provider:identifier(args.provider)}});
+        return {models:choices(data.models)};
+      }
+      case 'setModel': {
+        const sessionId = identifier(args.sessionId);
+        if (!present(args.model)) throw invalid();
+        const {session} = await api('session/update', {body:{session_id:sessionId,...route(args)}});
+        if (session?.session_id !== sessionId) throw invalid();
+        return {...summary(session),...details(session)};
+      }
       case 'list': {
         const data = await api('sessions', {query: {sidebar_source: 'webui', exclude_hidden: '1'}});
         if (!Array.isArray(data.sessions)) throw invalid();
@@ -343,8 +378,8 @@
         return {sessions, activeProfile: data.active_profile || null};
       }
       case 'new': {
-        const data = await api('session/new', {body: {}});
-        return summary(data.session);
+        const data = await api('session/new', {body: route(args)});
+        return {...summary(data.session), ...details(data.session)};
       }
       case 'load': {
         const sessionId = identifier(args.sessionId);
@@ -353,7 +388,7 @@
         }});
         if (session?.session_id !== sessionId) throw invalid();
         return {
-          ...summary(session), messages: transcript(session),
+          ...summary(session), ...details(session), messages: transcript(session),
           streamId: present(session.active_stream_id) ? session.active_stream_id : null,
           truncated: Boolean(session._messages_truncated),
           readOnly: Boolean(session.read_only || session.chat_read_only_reason),
@@ -370,7 +405,7 @@
         // Omitted model, provider, workspace and profile follow the stored
         // session, never a potentially different tab's current selections.
         const data = await api('chat/start', {key: args.key, body: {
-          session_id: sessionId, message: args.text, goal_continuation_id: '',
+          session_id: sessionId, message: args.text, goal_continuation_id: '', ...route(args),
         }});
         if (!present(data.stream_id) || (data.session_id && data.session_id !== sessionId)) throw invalid();
         return {streamId: data.stream_id};

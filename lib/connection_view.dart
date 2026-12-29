@@ -8,11 +8,10 @@ import 'certificate.dart';
 import 'certificate_panel.dart';
 import 'chat_controller.dart';
 import 'chat_view.dart';
+import 'login_store.dart';
 import 'private_api.dart';
 import 'private_session.dart';
 import 'server_view.dart';
-
-const _android = MethodChannel('hermes_go/connection');
 
 enum _Stage { network, certificate, webui, login }
 
@@ -38,6 +37,13 @@ class _ConnectionViewState extends State<ConnectionView>
   bool _busy = true;
   bool _useWebView = false;
   bool _hidePassword = true;
+  bool _remember = false;
+  bool _auto = false;
+  bool _savedPassword = false;
+  bool _attemptedAuto = false;
+  VerifiedServer? _system;
+  String? _certificate;
+  late final _store = LoginStore(endpoint);
   bool _background = false;
   String? _error;
   CertificateReview? _review;
@@ -112,9 +118,15 @@ class _ConnectionViewState extends State<ConnectionView>
       if (!mounted) return;
       final verified = await inspectServer(endpoint, saved, () {
         if (mounted) setState(() => _stage = _Stage.certificate);
-      });
+      }, systemTrusted: (server) => _system = server);
       if (!mounted) return;
       if (verified == null) {
+        final system = _system;
+        if (system != null && await _store.hasPassword()) {
+          if (mounted) await _open(system);
+          return;
+        }
+        if (!mounted) return;
         setState(() => _useWebView = true);
         return;
       }
@@ -141,7 +153,9 @@ class _ConnectionViewState extends State<ConnectionView>
     });
     try {
       if (method == _Confirmation.publicFile) {
-        final bytes = await _android.invokeMethod<Uint8List>('certificate');
+        final bytes = await connectionChannel.invokeMethod<Uint8List>(
+          'certificate',
+        );
         if (!mounted) return;
         if (bytes == null) {
           setState(() => _busy = false);
@@ -159,9 +173,10 @@ class _ConnectionViewState extends State<ConnectionView>
         review.hash,
       );
       if (!mounted || review != _review) return;
+      if (review.changed) await _store.remove();
       await CertificateStore.save(endpoint, review.hash);
       if (!mounted) return;
-      await _open(server);
+      await _open(server, justConfirmed: true);
     } on PlatformException {
       _fail('无法读取文件，请选择小于 32 KB 的公开证书。');
     } catch (e) {
@@ -169,7 +184,24 @@ class _ConnectionViewState extends State<ConnectionView>
     }
   }
 
-  Future<void> _open(VerifiedServer server) async {
+  Future<void> _nativeLogin() async {
+    if (!_useWebView || _system == null) return;
+    setState(() {
+      _useWebView = false;
+      _busy = true;
+    });
+    try {
+      await _open(_system!);
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  Future<void> _open(
+    VerifiedServer server, {
+    bool justConfirmed = false,
+  }) async {
+    _certificate = server.certificateId;
     setState(() {
       _review = null;
       _stage = _Stage.webui;
@@ -178,17 +210,50 @@ class _ConnectionViewState extends State<ConnectionView>
     final needsLogin = await session.needsLogin();
     if (!mounted) return;
     if (needsLogin) {
+      _remember = _auto = _savedPassword = false;
+      if (!justConfirmed) {
+        try {
+          final stored = await _store.read(server.certificateId);
+          if (!mounted) return;
+          if (stored != null) {
+            _password.text = stored.password;
+            _remember = _savedPassword = true;
+            _auto = stored.auto;
+          }
+        } catch (_) {
+          if (!mounted) return;
+          _error = '已保存的密码无法用于当前证书或设备，请重新登录。';
+        }
+      }
       setState(() {
         _stage = _Stage.login;
         _busy = false;
         _hidePassword = true;
       });
+      if (_auto && !_attemptedAuto) {
+        _attemptedAuto = true;
+        await _login(automatic: true);
+      }
     } else {
       _showChat(session);
     }
   }
 
-  Future<void> _login() async {
+  Future<void> _forgetPassword() async {
+    if (_busy) return;
+    try {
+      await _store.remove();
+      if (!mounted) return;
+      setState(() {
+        _remember = _auto = _savedPassword = false;
+        _password.clear();
+      });
+    } catch (_) {
+      _fail('无法清除密码，请在系统设置中清除应用数据。');
+    }
+  }
+
+  Future<void> _login({bool automatic = false}) async {
     if (_busy) return;
     if (_password.text.isEmpty) {
       _fail('请输入 WebUI 网页登录密码。');
@@ -201,19 +266,41 @@ class _ConnectionViewState extends State<ConnectionView>
       _hidePassword = true;
     });
     final session = _session!;
+    final password = _password.text;
+    _password.clear();
     try {
-      final result = session.signIn(_password.text);
-      _password.clear();
-      await result;
+      await session.signIn(password);
+      if (!mounted || session != _session) return;
+      try {
+        if (_remember && !automatic) {
+          await _store.save(_certificate!, password, _auto);
+        } else if (!_remember && _savedPassword) {
+          await _store.remove();
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已登录，但无法更新本机保存的密码。')));
+        }
+      }
       if (mounted) _showChat(session);
     } catch (e) {
+      if (automatic) {
+        _auto = false;
+        if (e is String && e.startsWith('密码不正确')) {
+          try {
+            await _store.remove();
+            _savedPassword = false;
+          } catch (_) {}
+        }
+      }
       _fail(e);
     }
   }
 
   void _showChat(PrivateSession session) {
     final api = _api = PrivateApi(session.request);
-    final chat = ChatController(api, endpoint.authority);
+    final chat = ChatController(api, endpoint.authority, endpoint: endpoint);
     setState(() {
       _chat = chat;
       _busy = false;
@@ -254,7 +341,10 @@ class _ConnectionViewState extends State<ConnectionView>
     );
     if (ok != true || !mounted) return;
     try {
-      await _android.invokeMethod<void>('browser', endpoint.toString());
+      await connectionChannel.invokeMethod<void>(
+        'browser',
+        endpoint.toString(),
+      );
     } on PlatformException {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -266,7 +356,11 @@ class _ConnectionViewState extends State<ConnectionView>
   @override
   Widget build(BuildContext context) {
     if (_useWebView) {
-      return ServerView(endpoint: endpoint, onConnected: widget.onConnected);
+      return ServerView(
+        endpoint: endpoint,
+        onConnected: widget.onConnected,
+        onNativeLogin: _system == null ? null : _nativeLogin,
+      );
     }
     final chat = _chat;
     if (chat != null) {
@@ -329,7 +423,7 @@ class _ConnectionViewState extends State<ConnectionView>
                   else ...[
                     if (login) ...[
                       const Text(
-                        '请输入你在网页上使用的登录密码。密码不会保存到本机。',
+                        '使用 WebUI 网页密码登录。勾选后，密码将由 Android 密钥库加密保存在此设备上。',
                         style: TextStyle(height: 1.55),
                       ),
                       const SizedBox(height: 18),
@@ -341,6 +435,7 @@ class _ConnectionViewState extends State<ConnectionView>
                         enableSuggestions: false,
                         enableIMEPersonalizedLearning: false,
                         keyboardType: TextInputType.visiblePassword,
+                        autofillHints: null,
                         onSubmitted: (_) => _login(),
                         decoration: InputDecoration(
                           border: const OutlineInputBorder(),
@@ -357,6 +452,38 @@ class _ConnectionViewState extends State<ConnectionView>
                           ),
                         ),
                       ),
+                      const SizedBox(height: 8),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('记住密码'),
+                        value: _remember,
+                        onChanged: _busy
+                            ? null
+                            : (enabled) {
+                                setState(() {
+                                  _remember = enabled == true;
+                                  if (!_remember) _auto = false;
+                                });
+                              },
+                      ),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('下次自动登录'),
+                        value: _auto,
+                        onChanged: _busy
+                            ? null
+                            : (enabled) {
+                                setState(() {
+                                  _auto = enabled == true;
+                                  if (_auto) _remember = true;
+                                });
+                              },
+                      ),
+                      if (_savedPassword)
+                        TextButton(
+                          onPressed: _busy ? null : _forgetPassword,
+                          child: const Text('删除已保存的密码'),
+                        ),
                     ],
                     if (_error != null)
                       Padding(
