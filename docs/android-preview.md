@@ -60,6 +60,8 @@ APK 只在 GitHub Actions 生成。首次发布前不应把第三方密钥、服
 
 [独立换证测试](../ci/certificate_rotation_test.dart) 在同一地址和端口更换测试服务证书。之前通过核验的客户端和新的重连请求均在发送 HTTP 数据前被阻止。可用 `flutter test --no-pub ci/certificate_rotation_test.dart` 复查。
 
+[Android 15 模拟器运行 52425648390](https://github.com/a411763600/hermes-go/actions/runs/52425648390) 用同一 APK 验证了两条连接路径。普通网页可进入 Flutter 对话并切回原会话。自签名模式下，错误指纹在发起登录检查前被拦截，正确指纹可进入密码登录和流式聊天。两条路径各发送 1 次、订阅 1 次。重连保留指纹并要求再次登录。更换测试证书后，App 显示换证提示，服务端登录检查次数未增加。测试使用临时账号和固定回复，文件选择器与实体手机仍待验证。
+
 ## V0.1 验证记录
 
 [构建 52268638387](https://github.com/a411763600/hermes-go/actions/runs/52268638387) 完成 22 项 Flutter 测试、14 项 JavaScript 桥接测试和 Android 打包。APK 使用 v2 测试签名，包含 arm64-v8a、armeabi-v7a 与 x86_64，文件大小 54,433,291 字节。
