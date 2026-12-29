@@ -66,6 +66,14 @@ with serving(0, secure=True) as server:
       path: '/',
     );
     final hash = first[1].toUpperCase();
+    final CertificateReview displayed;
+    try {
+      await inspectServer(uri, null, () {});
+      fail('First use requires user confirmation');
+    } on CertificateReview catch (review) {
+      displayed = review;
+    }
+    expect(displayed.hash, hash);
     final target = (await inspectServer(uri, hash, () {}))!;
     final client = PrivateSession(target, () => fail('Unexpected logout'));
     addTearDown(client.dispose);
@@ -76,6 +84,12 @@ with serving(0, secure=True) as server:
     fixture.stdin.writeln('replace');
     final next = (await read()).toUpperCase();
     expect(next, isNot(hash));
+    // If the server rotated while the user was comparing the fingerprint,
+    // the original button cannot approve the replacement certificate.
+    await expectLater(
+      VerifiedServer.verify(uri, displayed.leaf, displayed.hash),
+      throwsA(isA<HandshakeException>()),
+    );
     await expectLater(pending.needsLogin(), throwsA(contains('证书验证失败')));
     await expectLater(
       inspectServer(uri, hash, () {}),

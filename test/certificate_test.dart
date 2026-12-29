@@ -127,17 +127,45 @@ void main() {
   );
 
   test(
-    'only the exact fingerprint or a single matching public file is accepted',
+    'file import accepts a single matching PEM or DER public certificate',
     () async {
       final bytes = await pem.readAsBytes();
       expect(matchesPublicFile(bytes, hash), isTrue);
       expect(matchesPublicFile(await key.readAsBytes(), hash), isFalse);
       expect(matchesPublicFile(bytes, '0' * 64), isFalse);
       expect(
-        matchesFingerprint(formatFingerprint(hash).toLowerCase(), hash),
-        isTrue,
+        matchesPublicFile(
+          utf8.encode('${utf8.decode(bytes)}\n${utf8.decode(bytes)}'),
+          hash,
+        ),
+        isFalse,
       );
-      expect(matchesFingerprint(hash.substring(0, 62), hash), isFalse);
+      final der = base64Decode(
+        (await pem.readAsLines()).where((line) => !line.startsWith('-')).join(),
+      );
+      expect(matchesPublicFile(der, hash), isTrue);
+      expect(matchesPublicFile(der, '0' * 64), isFalse);
+    },
+  );
+
+  test(
+    'reviewing the displayed certificate does not send application data',
+    () async {
+      final CertificateReview displayed;
+      try {
+        await inspectServer(uri, null, () {});
+        fail('An unknown certificate must require explicit confirmation');
+      } on CertificateReview catch (review) {
+        displayed = review;
+      }
+      expect(displayed.hash, hash);
+      expect(received, isEmpty);
+      await expectLater(
+        VerifiedServer.verify(uri, displayed.leaf, '0' * 64),
+        throwsA(isA<String>()),
+      );
+      await VerifiedServer.verify(uri, displayed.leaf, displayed.hash);
+      expect(received, isEmpty);
     },
   );
 

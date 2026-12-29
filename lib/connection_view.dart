@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'certificate.dart';
+import 'certificate_panel.dart';
 import 'chat_controller.dart';
 import 'chat_view.dart';
 import 'private_api.dart';
@@ -14,6 +15,8 @@ import 'server_view.dart';
 const _android = MethodChannel('hermes_go/connection');
 
 enum _Stage { network, certificate, webui, login }
+
+enum _Confirmation { visual, publicFile }
 
 class ConnectionView extends StatefulWidget {
   const ConnectionView({
@@ -30,7 +33,6 @@ class ConnectionView extends StatefulWidget {
 
 class _ConnectionViewState extends State<ConnectionView>
     with WidgetsBindingObserver {
-  final _hash = TextEditingController();
   final _password = TextEditingController();
   _Stage _stage = _Stage.network;
   bool _busy = true;
@@ -66,7 +68,6 @@ class _ConnectionViewState extends State<ConnectionView>
     WidgetsBinding.instance.removeObserver(this);
     _disconnect();
     _password.dispose();
-    _hash.dispose();
     super.dispose();
   }
 
@@ -97,7 +98,6 @@ class _ConnectionViewState extends State<ConnectionView>
 
   Future<void> _start() async {
     _disconnect();
-    _hash.clear();
     _password.clear();
     setState(() {
       _stage = _Stage.network;
@@ -130,16 +130,17 @@ class _ConnectionViewState extends State<ConnectionView>
     }
   }
 
-  Future<void> _verify({bool file = false}) async {
-    final review = _review;
-    if (review == null || _busy) return;
+  Future<void> _verify(CertificateReview review, _Confirmation method) async {
+    // Only an explicit action on the exact certificate currently displayed
+    // may start verification. A late callback must not accept a new leaf.
+    if (!mounted || review != _review || _busy) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _error = null;
       _busy = true;
     });
     try {
-      if (file) {
+      if (method == _Confirmation.publicFile) {
         final bytes = await _android.invokeMethod<Uint8List>('certificate');
         if (!mounted) return;
         if (bytes == null) {
@@ -149,19 +150,17 @@ class _ConnectionViewState extends State<ConnectionView>
         if (!matchesPublicFile(bytes, review.hash)) {
           throw '证书文件不匹配。请选择服务器提供的单张公开证书（PEM 或 DER）。';
         }
-      } else if (!matchesFingerprint(_hash.text, review.hash)) {
-        _hash.clear();
-        throw '指纹不匹配，请向服务器管理员核实后再试。';
       }
+      // Reconnect with a private trust store. Check the host, dates and
+      // selected leaf before persisting the pin or starting authentication.
       final server = await VerifiedServer.verify(
         endpoint,
         review.leaf,
         review.hash,
       );
-      if (!mounted) return;
+      if (!mounted || review != _review) return;
       await CertificateStore.save(endpoint, review.hash);
       if (!mounted) return;
-      _hash.clear();
       await _open(server);
     } on PlatformException {
       _fail('无法读取文件，请选择小于 32 KB 的公开证书。');
@@ -282,7 +281,10 @@ class _ConnectionViewState extends State<ConnectionView>
     final login = _stage == _Stage.login;
     return Scaffold(
       appBar: AppBar(
-        title: Text(endpoint.authority, style: const TextStyle(fontSize: 16)),
+        title: Text(
+          review != null ? 'Hermes Go' : endpoint.authority,
+          style: const TextStyle(fontSize: 16),
+        ),
         centerTitle: true,
       ),
       body: SafeArea(
@@ -313,129 +315,69 @@ class _ConnectionViewState extends State<ConnectionView>
                     error: _error != null,
                   ),
                   const SizedBox(height: 20),
-                  if (review != null) ...[
-                    if (review.changed)
-                      Text(
-                        '服务器证书已更换',
-                        style: TextStyle(
-                          color: c.error,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    Text(
-                      '请从服务器管理端获取完整 SHA-256 指纹或公开证书。只会信任当前地址和端口。',
-                      style: TextStyle(height: 1.5, color: c.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: 12),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: c.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '当前证书  ·  有效期至 ${review.leaf.endValidity.toLocal().toString().split(' ').first}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: c.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              formatFingerprint(review.hash),
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 13,
-                                height: 1.45,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _hash,
-                      enabled: !_busy,
-                      enableSuggestions: false,
-                      autocorrect: false,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _verify(),
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                        labelText: '粘贴管理端的 SHA-256 指纹',
-                      ),
-                    ),
-                  ] else if (login) ...[
-                    const Text(
-                      '请输入你在网页上使用的登录密码。密码不会保存到本机。',
-                      style: TextStyle(height: 1.55),
-                    ),
-                    const SizedBox(height: 18),
-                    TextField(
-                      controller: _password,
-                      enabled: !_busy,
-                      obscureText: _hidePassword,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      enableIMEPersonalizedLearning: false,
-                      keyboardType: TextInputType.visiblePassword,
-                      onSubmitted: (_) => _login(),
-                      decoration: InputDecoration(
-                        border: const OutlineInputBorder(),
-                        labelText: '网页登录密码',
-                        suffixIcon: IconButton(
-                          tooltip: _hidePassword ? '显示密码' : '隐藏密码',
-                          icon: Icon(
-                            _hidePassword
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                          ),
-                          onPressed: () =>
-                              setState(() => _hidePassword = !_hidePassword),
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (_error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Text(
-                        _error!,
-                        style: TextStyle(height: 1.5, color: c.error),
-                      ),
-                    ),
-                  const SizedBox(height: 14),
-                  if (_busy)
-                    const LinearProgressIndicator(minHeight: 2)
-                  else
-                    SizedBox(
-                      height: 50,
-                      child: FilledButton(
-                        onPressed: review != null
-                            ? () => _verify()
-                            : login
-                            ? _login
-                            : _start,
-                        child: Text(
-                          review != null
-                              ? '导入并连接'
-                              : login
-                              ? '登录'
-                              : '重新连接',
-                        ),
-                      ),
-                    ),
                   if (review != null)
-                    TextButton.icon(
-                      onPressed: _busy ? null : () => _verify(file: true),
-                      icon: const Icon(Icons.file_open_outlined, size: 18),
-                      label: const Text('从文件导入证书'),
-                    ),
+                    CertificatePanel(
+                      endpoint: endpoint,
+                      fingerprint: review.hash,
+                      validUntil: review.leaf.endValidity,
+                      changed: review.changed,
+                      busy: _busy,
+                      error: _error,
+                      onConfirm: () => _verify(review, _Confirmation.visual),
+                      onImport: () => _verify(review, _Confirmation.publicFile),
+                    )
+                  else ...[
+                    if (login) ...[
+                      const Text(
+                        '请输入你在网页上使用的登录密码。密码不会保存到本机。',
+                        style: TextStyle(height: 1.55),
+                      ),
+                      const SizedBox(height: 18),
+                      TextField(
+                        controller: _password,
+                        enabled: !_busy,
+                        obscureText: _hidePassword,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        enableIMEPersonalizedLearning: false,
+                        keyboardType: TextInputType.visiblePassword,
+                        onSubmitted: (_) => _login(),
+                        decoration: InputDecoration(
+                          border: const OutlineInputBorder(),
+                          labelText: '网页登录密码',
+                          suffixIcon: IconButton(
+                            tooltip: _hidePassword ? '显示密码' : '隐藏密码',
+                            icon: Icon(
+                              _hidePassword
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                            ),
+                            onPressed: () =>
+                                setState(() => _hidePassword = !_hidePassword),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          _error!,
+                          style: TextStyle(height: 1.5, color: c.error),
+                        ),
+                      ),
+                    const SizedBox(height: 14),
+                    if (_busy)
+                      const LinearProgressIndicator(minHeight: 2)
+                    else
+                      SizedBox(
+                        height: 50,
+                        child: FilledButton(
+                          onPressed: login ? _login : _start,
+                          child: Text(login ? '登录' : '重新连接'),
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ),

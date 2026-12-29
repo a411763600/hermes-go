@@ -14,9 +14,6 @@ String fingerprint(List<int> der) =>
 String formatFingerprint(String hex) =>
     RegExp('..').allMatches(hex).map((part) => part[0]).join(':');
 
-bool matchesFingerprint(String input, String expected) =>
-    input.replaceAll(RegExp(r'[\s:]'), '').toUpperCase() == expected;
-
 bool matchesPublicFile(Uint8List bytes, String expected) {
   if (bytes.isEmpty || bytes.length > 32768) return false;
   if (bytes.first == 0x30) return fingerprint(bytes) == expected;

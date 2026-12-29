@@ -245,7 +245,7 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            '填写手机可以访问的 WebUI 地址。如果服务器使用自签名证书，请准备好公开证书或 SHA-256 指纹。',
+                            '填写手机可以访问的 WebUI 首页地址。首次连接自签名服务器时，先核对证书，再输入网页登录密码。',
                             style: TextStyle(
                               color: c.onSurfaceVariant,
                               height: 1.65,

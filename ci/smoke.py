@@ -149,6 +149,36 @@ def webview(server):
     return result
 
 
+def review_certificate(server, *, changed=False):
+    title = '服务器证书已更换' if changed else '核对服务器证书'
+    action = '信任新证书并继续' if changed else '信任此证书并继续'
+    find(title)
+    capture('tls-changed' if changed else 'tls-certificate')
+    # Flutter may expose the four fingerprint lines as one accessibility
+    # label or four adjacent nodes. Match all 32 bytes to the fixture's own
+    # certificate before allowing the test to approve anything.
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        try:
+            nodes = visible()
+        except (ET.ParseError, subprocess.CalledProcessError):
+            time.sleep(1)
+            continue
+        if any(title in label(n) for n in nodes):
+            assert not any(n['class'] == 'android.widget.EditText' for n in nodes), \
+                'Certificate review must not ask for a password or fingerprint'
+            displayed = ' '.join(label(n) for n in nodes)
+            compact = re.sub(r'[:\s\u200b-\u200f]', '', displayed)
+            if server.fingerprint.upper() in compact.upper():
+                break
+        time.sleep(1)
+    else:
+        raise AssertionError('Certificate screen did not show the full fixture SHA-256')
+    if not changed:
+        find('从文件导入证书', scroll=True)
+    return find(action, scroll=True)
+
+
 def private_chat(server):
     # Start the second case independently without carrying over the HTTP cookie.
     adb('shell', 'pm', 'clear', APP)
@@ -157,19 +187,14 @@ def private_chat(server):
     launch()
     enter('https://127.0.0.1:8788')
     tap(find('连接服务器', scroll=True))
-    find('核对服务器证书')
-    capture('tls-certificate')
-    incorrect = ('0' if server.fingerprint[0] != '0' else '1') + server.fingerprint[1:]
-    enter(incorrect, scroll=True)
-    tap(find('导入并连接', scroll=True))
-    find('指纹不匹配', scroll=True)
-    capture('tls-wrong-fingerprint')
-    assert server.stats()['logins'] == 0
-    assert server.stats()['auth_checks'] == 0
-    enter(server.fingerprint, scroll=True)
-    tap(find('导入并连接', scroll=True))
+    trust = review_certificate(server)
+    pending = server.stats()
+    assert pending['logins'] == pending['auth_checks'] == 0, pending
+    tap(trust)
     find('登录 Hermes WebUI')
     capture('tls-login')
+    before_password = server.stats()
+    assert before_password['auth_checks'] == 1 and before_password['logins'] == 0, before_password
     enter(server.password)
     tap(find('登录', exact=True, scroll=True))
     chat(server, 'tls-')
@@ -202,8 +227,7 @@ def private_chat(server):
     assert server.fingerprint != previous
     launch()
     tap(find('连接服务器', scroll=True))
-    find('服务器证书已更换')
-    capture('tls-changed')
+    review_certificate(server, changed=True)
     assert server.stats() == second, server.stats()
     print('Verified pinned HTTPS, re-login and certificate rotation', second)
     return second
