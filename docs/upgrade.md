@@ -12,7 +12,7 @@
 | [upstream/android](../upstream/android) | [hermes-webui/hermes-android · 08812cc](https://github.com/hermes-webui/hermes-android/commit/08812cc8720b209c857db9f3e8e887f8032a0005) | `de57240a0b2113e96e9e31a10c7d8415aeea3ac6` |
 | [upstream/ios](../upstream/ios) | [hermes-webui/hermes-swift-ios · 4edfac4](https://github.com/hermes-webui/hermes-swift-ios/commit/4edfac4da8c641933588ec2eba1acbb32ab71d6a) | `0aec3c7b32f2b77ca4fa0c8f58f7e661209e2b96` |
 | 用户服务器 | Hermes Agent、WebUI 实际版本、配置及状态目录 | **待确认**，未连接生产环境 |
-| Hermes Go | 界面扩展、Android 与 iOS 构建 | Android V0.1.3 采用独立 Flutter 工程，详见[预览版记录](android-preview.md)。未开发 iOS |
+| Hermes Go | 界面扩展、Android 与 iOS 构建 | Android V0.1.4 采用独立 Flutter 工程，详见[预览版记录](android-preview.md)。未开发 iOS |
 
 WebUI 的 `master` 有 [Unreleased 内容](../upstream/webui/CHANGELOG.md)，本仓库的基线用于审查和测试。发布时应另选经过验证的 WebUI 与 Agent 配对，按 [上游兼容性约定](../upstream/webui/README.md#compatibility) 一起固定。实际运行中的 UI 由连接的服务器提供。更新这里的 Git 快照不会部署服务器，不会给已安装 App 自动升级。
 
@@ -56,7 +56,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Unexpected changes outside WebUI' }
 
 ## 5. 升级是否可以发布
 
-升级 WebUI 时分别复测内嵌网页和自签名 HTTPS 路径。先运行 `python -B ci/check_webui.py` 和 `flutter test --no-pub ci/check_private_test.dart`，再在 GitHub Actions 用本次 APK 执行 Android emulator check。若接口发生变化，同步更新 `assets/hermes_bridge.js` 和 `lib/private_api.dart` 的映射。认证协议变化还需检查 `lib/private_session.dart`。模型列表、供应商路由和会话统计字段变化需复测 `lib/model_catalog.dart`、两条连接路径的模型切换和用量显示。三份上游目录保持原样。
+升级 WebUI 时分别复测内嵌网页和自签名 HTTPS 路径。先运行 `python -B ci/check_webui.py` 和 `flutter test --no-pub ci/check_private_test.dart`，再在 GitHub Actions 用本次 APK 执行 Android emulator check。若接口发生变化，同步更新 `assets/hermes_bridge.js` 和 `lib/private_api.dart` 的映射。认证协议变化还需检查 `lib/private_session.dart`。模型列表、供应商路由和会话统计字段变化需复测 `lib/model_catalog.dart`、两条连接路径的模型切换和用量显示。若媒体接口变化，核对 `/api/media` 对 `session_id`、`path` 和 `snap` 的处理，并复测历史图片、两种登录方式和全屏返回。三份上游目录保持原样。
 
 | 影响范围 | 首轮复测 | 拦截条件 |
 | --- | --- | --- |
