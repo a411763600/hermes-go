@@ -12,9 +12,9 @@ from threading import Thread
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(home):
+def check(home, *, private=False):
     node = shutil.which("node")
-    if not node:
+    if not private and not node:
         raise RuntimeError("Node.js 22 or newer is required")
     # Do not inherit proxy, agent, model, account, or state configuration.
     allowed = {"SYSTEMROOT", "COMSPEC", "WINDIR", "PATH", "PATHEXT",
@@ -37,14 +37,28 @@ def check(home):
     (home / "workspace").mkdir()
     os.chdir(home)
     sys.dont_write_bytecode = True
+    if private:
+        from fixture import ephemeral_certificate
+        context, fingerprint = ephemeral_certificate()
+        # Only the local test client supplies an ephemeral password via stdin.
+        password = sys.stdin.readline().strip()
+        if len(password) != 64:
+            raise RuntimeError("Expected local test credentials")
+        os.environ["HERMES_WEBUI_PASSWORD"] = password
     sys.path.insert(0, str(ROOT / "upstream" / "webui"))
     # Import the actual request handlers, without the production boot sequence.
     from server import QuietHTTPServer, Handler
 
     with QuietHTTPServer(("127.0.0.1", 0), Handler) as server:
+        if private:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
+            if private:
+                print(f"READY {server.server_port} {fingerprint}", flush=True)
+                sys.stdin.readline()
+                return
             url = f"http://127.0.0.1:{server.server_port}/"
             subprocess.run(
                 [node, "ci/check_webui.cjs", url], cwd=ROOT,
@@ -58,6 +72,6 @@ def check(home):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="hermes-go-contract-") as directory:
         try:
-            check(Path(directory))
+            check(Path(directory), private="--private" in sys.argv[1:])
         finally:
             os.chdir(ROOT)

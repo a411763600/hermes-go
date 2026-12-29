@@ -34,6 +34,27 @@ STREAM = "preview-stream"
 TOKENS = ("Hermes ", "bridge ", "OK")
 
 
+def ephemeral_certificate():
+    # Retain only the TLS context and fingerprint. The key never enters
+    # the source checkout, workflow logs or uploaded test artifacts.
+    with TemporaryDirectory() as tmp:
+        cert = Path(tmp, 'fixture.pem')
+        key = Path(tmp, 'key.pem')
+        subprocess.run([
+            'openssl', 'req', '-new', '-x509', '-newkey', 'rsa:2048',
+            '-nodes', '-sha256', '-days', '1', '-subj', '/CN=127.0.0.1',
+            '-addext', 'subjectAltName=IP:127.0.0.1',
+            '-addext', 'basicConstraints=critical,CA:FALSE',
+            '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment',
+            '-addext', 'extendedKeyUsage=serverAuth',
+            '-keyout', key, '-out', cert,
+        ], check=True, timeout=15, stderr=subprocess.PIPE)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding='ascii'))
+        return context, hashlib.sha256(der).hexdigest()
+
+
 class Fixture(ThreadingHTTPServer):
     def __init__(self, port, *, secure=False):
         self.secure = secure
@@ -49,25 +70,7 @@ class Fixture(ThreadingHTTPServer):
         super().__init__(('127.0.0.1', port), Handler)
 
     def rotate_certificate(self):
-        # Retain only the TLS context and fingerprint. The key never enters
-        # the source checkout, workflow logs or uploaded test artifacts.
-        with TemporaryDirectory() as tmp:
-            cert = Path(tmp, 'fixture.pem')
-            key = Path(tmp, 'key.pem')
-            subprocess.run([
-                'openssl', 'req', '-new', '-x509', '-newkey', 'rsa:2048',
-                '-nodes', '-sha256', '-days', '1', '-subj', '/CN=127.0.0.1',
-                '-addext', 'subjectAltName=IP:127.0.0.1',
-                '-addext', 'basicConstraints=critical,CA:FALSE',
-                '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment',
-                '-addext', 'extendedKeyUsage=serverAuth',
-                '-keyout', key, '-out', cert,
-            ], check=True, timeout=15, stderr=subprocess.PIPE)
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(cert, key)
-            self.context = context
-            der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding='ascii'))
-            self.fingerprint = hashlib.sha256(der).hexdigest()
+        self.context, self.fingerprint = ephemeral_certificate()
 
     def get_request(self):
         connection, address = super().get_request()

@@ -6,13 +6,13 @@
 
 *以上为 Flutter 组件测试渲染，采用本地中文字体及预设演示回复。设备效果随系统字体与版本而异。*
 
-## 试用 V0.1
+## 试用 V0.1.1
 
 1. 从 [GitHub Releases](https://github.com/a411763600/hermes-go/releases) 下载本项目的 Android 预览版 APK。需使用能访问私有仓库的账号。支持 Android 8.0 及以上，建议使用更新的 Android System WebView。
 2. 打开后可以点 **先试试本地演示**。演示仅使用预置文本，不会请求模型。关闭演示后清空示例会话。
 3. 真实连接请填写手机浏览器可以直接打开的可信 WebUI 首页，例如 `https://hermes.example.com/` 或带路径前缀的地址。省略协议默认使用 HTTPS。不要填写模型 API、Agent Gateway、管理员 Dashboard、带口令或令牌的链接。
-4. 按服务端要求在原网页登录。进入对话后，从左上角查看历史、按标题搜索或新建对话。生成时可停止，遇到审批和澄清提示时点右上角 **WebUI**，处理后返回聊天。
-5. 网络中断或发送状态不明时，先刷新会话确认结果。App 不自动重发消息。预览版的 WebUI 页面和 Flutter 使用同一个浏览器会话。
+4. 若出现 **核对服务器证书**，先从服务器管理端获取公开证书或完整 SHA-256 指纹，按[自签名连接说明](docs/android-preview.md#自签名-https)导入。核对成功后输入 WebUI 网页登录密码。使用系统信任证书的服务器仍在内嵌网页登录。
+5. 从左上角查看历史、搜索标题或新建对话。遇到审批和追问时点 **WebUI**。自签名模式会在系统浏览器单独打开原版网站，需独立验证证书和登录。网络中断或发送结果不明确时，先刷新会话确认结果。App 不自动重发消息。
 
 **预览限制**　使用测试签名，后续构建如签名不同，需要卸载旧版再安装，先保存尚未发送的草稿。暂未实现原生选模型、附件、语音、独立审批卡和系统推送。WebUI 高级面板按服务器能力提供，跨站登录、下载和权限交互仍需适配。95% 是正式版验收目标，当前没有实测覆盖率。
 
@@ -29,6 +29,7 @@
 
 - [lib/](lib) 维护 Flutter 界面、会话状态、连接和生命周期。原生工程在 [android/](android)。
 - [assets/hermes_bridge.js](assets/hermes_bridge.js) 负责同源请求、网页会话切换和 SSE 事件转换。无需安装服务器扩展。
+- [证书验证](lib/certificate.dart)、[独立登录](lib/private_session.dart)和[原生聊天接口](lib/private_api.dart)处理经用户核对的自签名 HTTPS。两条连接路径共用 Flutter 聊天界面和会话控制器。
 - [test/](test)、[tests_js/](tests_js)、[ci/](ci) 分别包含 Flutter 测试、桥接测试和模拟服务端到端检查。
 - [upstream/webui](upstream/webui)、[upstream/android](upstream/android)、[upstream/ios](upstream/ios) 为独立 Git subtree，保留上游 MIT 许可和第三方声明。三个参考目录均未作为完整应用打包进 APK。同步源码不会修改用户服务器。
 
