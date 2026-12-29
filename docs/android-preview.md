@@ -2,7 +2,7 @@
 
 [返回项目](../README.md) · [APK 构建记录](https://github.com/a411763600/hermes-go/actions/workflows/android.yml) · [模拟器检查记录](https://github.com/a411763600/hermes-go/actions/workflows/smoke.yml)
 
-本轮按体验优先的 B 方案开展。Android 首先验证聊天闭环、原服务复用和界面手感。iOS 未开发，双端工期和覆盖率不沿用为本轮交付承诺。
+本次 Android 更新加入自签名 HTTPS 的证书核对、应用内密码登录和分步连接诊断。[下载预览版](https://github.com/a411763600/hermes-go/releases/tag/v0.1.1-preview.1)。本次签名与 V0.1 不同，请先保存未发草稿、卸载旧预览版，再安装新版。
 
 ## 首次使用
 
@@ -22,6 +22,10 @@
 2. 在 App 输入带协议和端口的首页地址。出现「核对服务器证书」时，选「从文件导入证书」并选择单张 PEM 或 DER 公开证书（不超过 32 KiB），或粘贴管理端指纹的 64 个十六进制字符，保留冒号也可以，点「导入并连接」。请勿直接照抄 App 展示的指纹作为核验依据。
 3. 验证成功后，按提示输入 **WebUI 网页登录密码**。登录成功即可在 App 内使用历史、发送消息、查看流式回复和停止生成。高级功能从「WebUI」进入系统浏览器，浏览器单独验证站点、登录和选择会话。
 4. 返回连接页或结束进程后，该连接的登录会话不再保留。下次连接同一主机和端口时，App 会核对已保存的指纹。更换证书后须重新从管理端确认。多个端口需要分别核对。
+
+![Android 15 模拟器显示核对证书、密码登录和对话界面](android-connection.png)
+
+图中地址、证书和回复来自临时测试服务。小屏手机返回连接页时如果键盘遮挡了按钮，可以直接按键盘上的前往键，或先收起键盘。
 
 | 诊断停在 | 建议检查 |
 | --- | --- |
@@ -49,6 +53,12 @@ APK 只在 GitHub Actions 生成。首次发布前不应把第三方密钥、服
 2. 工作流以 `apksigner verify` 验证测试签名，并输出最低系统版本、应用 ID、支持的架构和 SHA-256。Actions 工件保留 14 天，指定预览版另通过私有仓库 Releases 提供。
 3. [Android emulator check](../.github/workflows/smoke.yml) 可手动指定构建运行 ID。它下载相同 APK，校验摘要、在 GitHub Android 15 虚拟设备上安装，连接仅在该运行器可见的 [固定测试服务](../ci/fixture.py)。运行结果请查对应记录。该服务只返回固定文本与测试 Cookie，不会接触真实 Agent 或用户账号。
 4. [桥接测试](../tests_js/bridge.test.cjs) 还从本仓库上游快照读取原始页面 CSRF 处理逻辑，覆盖断线、重复事件、发送不重试及登录过期。[Flutter 测试](../test) 覆盖状态、输入、草稿、深浅色、历史与连接页。自动化测试数与正式版功能计数是两套指标。
+
+## V0.1.1 验证记录
+
+[构建 52422422308](https://github.com/a411763600/hermes-go/actions/runs/52422422308) 完成静态分析、49 项 Flutter 测试、15 项 JavaScript 测试和 Android v2 签名验证。APK 包含 arm64-v8a、armeabi-v7a 与 x86_64，大小 55,728,283 字节。SHA-256 为 `9e970ea0add85623498238d43e699cb6735cff0bb66fb19184c92c8d85a340a1`。
+
+[独立换证测试](../ci/certificate_rotation_test.dart) 在同一地址和端口更换测试服务证书。之前通过核验的客户端和新的重连请求均在发送 HTTP 数据前被阻止。可用 `flutter test --no-pub ci/certificate_rotation_test.dart` 复查。
 
 ## V0.1 验证记录
 
