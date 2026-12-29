@@ -80,6 +80,10 @@ class ChatController extends ChangeNotifier {
   bool _uncertain = false;
   bool busy = false;
   bool get streaming => _stream != null;
+  int? _settlingTicket;
+  // A streamed path can be split across deltas. Its snapshot digest comes
+  // only from the final session. Do not fetch an unversioned copy first.
+  bool get awaitingReplySnapshot => streaming || _settlingTicket == _epoch;
   bool _disposed = false;
   int identityRevision = 0;
   int _epoch = 0;
@@ -490,6 +494,7 @@ class ChatController extends ChangeNotifier {
 
   Future<void> _settle(String id, String? problem) async {
     final ticket = ++_epoch;
+    _settlingTicket = ticket;
     busy = true;
     error = problem;
     _emit();
@@ -503,6 +508,7 @@ class ChatController extends ChangeNotifier {
       }
     } finally {
       if (_current(ticket)) {
+        _settlingTicket = null;
         busy = false;
         _emit();
       }

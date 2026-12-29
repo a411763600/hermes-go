@@ -37,7 +37,8 @@ String? _imagePath(Uri url) {
 }
 
 class _ImagePreview extends StatefulWidget {
-  const _ImagePreview({super.key, required this.load});
+  const _ImagePreview({super.key, required this.pending, required this.load});
+  final bool pending;
   final Future<Uint8List> Function() load;
   @override
   State<_ImagePreview> createState() => _ImagePreviewState();
@@ -50,7 +51,7 @@ class _ImagePreviewState extends State<_ImagePreview> {
   @override
   void initState() {
     super.initState();
-    unawaited(_read());
+    if (!widget.pending) unawaited(_read());
   }
 
   Future<void> _read() async {

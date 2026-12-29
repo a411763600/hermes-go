@@ -213,6 +213,7 @@ class _Turn extends StatelessWidget {
                 key: ValueKey((
                   chat.identityRevision,
                   chat.activeId,
+                  streaming,
                   jsonEncode(snapshots),
                 )),
                 data: text,
@@ -230,6 +231,7 @@ class _Turn extends StatelessWidget {
                         ? raw
                         : null;
                     return _ImagePreview(
+                      pending: streaming,
                       key: ValueKey((
                         chat,
                         chat.identityRevision,

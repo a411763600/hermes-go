@@ -132,7 +132,7 @@ def chat(server, prefix=''):
     find('Hermes bridge OK')
     find('全屏查看图片')
     result = server.stats()
-    assert result['snapshots'] >= 1 and result['images'] >= 1, result
+    assert result['snapshots'] == result['images'] == 1, result
     assert result['watches'] == result['sends'] == 1, result
     assert result['loads'] >= 1, result
 
@@ -280,7 +280,7 @@ if __name__ == '__main__':
     Path('results').mkdir(exist_ok=True)
     adb('shell', 'am', 'start', '-W', '-a', 'android.settings.APPLICATION_DETAILS_SETTINGS',
         '-d', 'package:' + APP)
-    time.sleep(2)
+    time.sleep(8)
     capture('installed')
     adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
     with serving(8787) as plain, serving(8788, secure=True) as secure:

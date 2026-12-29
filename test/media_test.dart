@@ -12,9 +12,13 @@ class _MediaApi implements HermesApi {
   final requests = <Json>[];
   bool failFirst = false;
   @override
-  Stream<Json> get events => const Stream.empty();
+  Stream<Json> get events => feed.stream;
+  final feed = StreamController<Json>.broadcast(sync: true);
+  final finalSession = Completer<Json>();
   @override
   Future<Json> call(String op, [Json args = const {}]) async {
+    if (op == 'send') return {'streamId': 's'};
+    if (op == 'load') return finalSession.future;
     if (op == 'media') {
       requests.add(args);
       if (failFirst && requests.length == 1) throw 'unavailable';
@@ -37,6 +41,7 @@ Future<ChatController> _showChat(
     ..messages = [
       ChatMessage('assistant', text, {path: 'a' * 64}),
     ];
+  addTearDown(api.feed.close);
   addTearDown(chat.dispose);
   await t.pumpWidget(
     MaterialApp(
@@ -52,6 +57,39 @@ Future<ChatController> _showChat(
 }
 
 void main() {
+  testWidgets(
+    'split MEDIA stream waits for final snapshot and downloads once',
+    (t) async {
+      final api = _MediaApi();
+      final chat = await _showChat(t, api, 'initial');
+      await chat.send('show image');
+      for (final piece in ['ME', 'DIA:$path', '\n\nReady']) {
+        api.feed.add({'event': 'delta', 'streamId': 's', 'text': piece});
+        await t.pump();
+      }
+      api.feed.add({'event': 'done', 'streamId': 's'});
+      await t.pump();
+      expect(api.requests, isEmpty);
+      api.finalSession.complete({
+        'id': 'one',
+        'title': 'one',
+        'messages': [
+          {'role': 'assistant', 'text': 'initial'},
+          {'role': 'user', 'text': 'show image'},
+          {
+            'role': 'assistant',
+            'text': 'MEDIA:$path\n\nReady',
+            'snapshots': {path: 'a' * 64},
+          },
+        ],
+      });
+      await t.pump();
+      await t.pump();
+      expect(api.requests, [
+        {'sessionId': 'one', 'path': path, 'snap': 'a' * 64},
+      ]);
+    },
+  );
   testWidgets(
     'MEDIA loads in order, preserving snapshots and literal code; external links stay inert',
     (t) async {

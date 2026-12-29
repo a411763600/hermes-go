@@ -418,7 +418,8 @@ class _ChatViewState extends State<ChatView> {
                     snapshots: message.snapshots,
                     text: message.text,
                     user: message.role == 'user',
-                    streaming: i == messages.length - 1 && chat.streaming,
+                    streaming:
+                        i == messages.length - 1 && chat.awaitingReplySnapshot,
                   );
                 },
               ),
