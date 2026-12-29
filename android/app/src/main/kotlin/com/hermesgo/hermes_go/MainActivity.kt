@@ -1,5 +1,80 @@
 package com.hermesgo.hermes_go
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private val selectCertificate = 6297
+    private var pending: MethodChannel.Result? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hermes_go/connection")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "certificate" -> {
+                            if (pending != null) {
+                                result.error("busy", null, null)
+                                return@setMethodCallHandler
+                            }
+                            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("*/*")
+                            pending = result
+                            startActivityForResult(picker, selectCertificate)
+                        }
+                        "browser" -> {
+                            val uri = Uri.parse(call.arguments as String)
+                            require(uri.scheme == "https" && !uri.host.isNullOrEmpty() &&
+                                uri.userInfo == null && uri.query == null && uri.fragment == null)
+                            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (_: Exception) {
+                    if (call.method == "certificate") pending = null
+                    result.error("unavailable", null, null)
+                }
+            }
+    }
+
+    @Deprecated("Android activity result callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != selectCertificate) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val reply = pending ?: return
+        pending = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null || uri.scheme != "content") {
+            reply.success(null)
+            return
+        }
+        Thread {
+            try {
+                val bytes = requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(4096)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        require(output.size() + count <= 32768)
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                }
+                runOnUiThread { reply.success(bytes) }
+            } catch (_: Exception) {
+                runOnUiThread { reply.error("file", null, null) }
+            }
+        }.start()
+    }
+}

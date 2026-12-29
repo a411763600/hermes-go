@@ -1,12 +1,13 @@
 name: hermes_go
 description: Android client for a self-hosted Hermes WebUI.
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.1.1+2
 
 environment:
   sdk: ^3.14.0
 
 dependencies:
+  crypto: ^3.0.8
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -15,6 +16,7 @@ dependencies:
   flutter_markdown_plus: ^2.0.2
   shared_preferences: ^2.5.6
   webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
 
 dev_dependencies:
   flutter_test:

@@ -195,6 +195,19 @@ test('ambiguous admission and 409 are not retried and never expose server diagno
   }
 });
 
+test('the HTTP timeout is reported once without disclosing the request', async () => {
+  const f = fake({'chat/start': ({signal}) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('private')));
+  })});
+  await f.get('probe');
+  f.page.setTimeout = cb => setTimeout(cb, 0);
+  const failure = await f.request('send', send);
+  equal(failure.timeout, true);
+  equal(failure.ok, false);
+  equal(f.calls.map(c => c.route), ['auth/status', 'chat/start']);
+  assert.doesNotMatch(JSON.stringify(f.output), /private/);
+});
+
 test('open uses exact WebUI session and skips unsaved work or superseded navigation', async () => {
   const f = fake();
   await f.get('probe');
@@ -224,6 +237,7 @@ test('UTF-8 SSE chunks, approval and a compressed done are delivered once', asyn
   await f.get('watch', turn);
   const end = await f.terminal();
   equal(end.sessionId, 'new');
+  assert.ok(f.events().every(event => event.watchId === '2'));
   equal(f.events().map(m => m.event), ['delta', 'status', 'delta', 'done']);
   equal(f.events().filter(m => m.event === 'delta').map(m => m.text).join(''), '你😊好');
   equal(f.calls[1].url.searchParams.get('replay'), '1');
@@ -284,7 +298,7 @@ test('unwatch and a stale listener only detach, explicit stop alone cancels', as
   await f.get('watch', turn);
   const stale = release;
   await f.get('unwatch', turn);
-  await f.get('watch', turn);
+  const newWatch = await f.request('watch', turn);
   stale(sse(frame(1, 'token', {text: 'stale'})));
   await next();
   equal(f.events().length, 0);
@@ -292,7 +306,9 @@ test('unwatch and a stale listener only detach, explicit stop alone cancels', as
   equal(await f.get('stop', turn), {cancelled: true});
   equal(f.calls.filter(c => c.route === 'chat/cancel').length, 1);
   release(sse(frame(1, 'cancel', {})));
-  equal((await f.terminal()).event, 'done');
+  const terminal = await f.terminal();
+  equal(terminal.event, 'done');
+  equal(terminal.watchId, newWatch.id);
 });
 
 test('a late 401 from a detached stream cannot sign out the current page', async () => {

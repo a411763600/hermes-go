@@ -4,9 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'certificate.dart';
 import 'chat_controller.dart';
 import 'chat_view.dart';
-import 'server_view.dart';
+import 'connection_view.dart';
 import 'web_api.dart';
 
 const serverKey = 'hermes.server.v1';
@@ -71,9 +72,10 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
   Future<void> _restore() async {
     try {
       final value = await SharedPreferencesAsync().getString(serverKey);
+      final pins = await CertificateStore.keys();
       if (!mounted) return;
       if (value != null && _address.text.isEmpty) _address.text = value;
-      setState(() => _saved = value != null);
+      setState(() => _saved = value != null || pins.isNotEmpty);
     } catch (_) {
       // A failure to read previous preferences must not block a new connection.
     }
@@ -90,7 +92,9 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('清除本机连接？'),
-        content: const Text('移除已记住的地址和本应用的 WebView Cookie。服务器上的对话会保留。'),
+        content: const Text(
+          '移除已记住的地址、所有已核对的证书指纹和本应用的 WebView Cookie。服务器上的对话会保留。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -105,8 +109,9 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
     );
     if (ok != true || !mounted) return;
     try {
-      await WebViewCookieManager().clearCookies();
+      await CertificateStore.clear();
       await SharedPreferencesAsync().remove(serverKey);
+      await WebViewCookieManager().clearCookies();
       if (!mounted) return;
       _address.clear();
       setState(() {
@@ -152,7 +157,7 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
     }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ServerView(
+        builder: (_) => ConnectionView(
           endpoint: endpoint,
           onConnected: () async {
             try {
@@ -168,6 +173,7 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
         ),
       ),
     );
+    if (mounted) await _restore();
   }
 
   Future<void> _demo() async {
@@ -239,7 +245,7 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            '填写手机可以访问的 WebUI 地址。需要登录时，会打开服务器自己的登录页。',
+                            '填写手机可以访问的 WebUI 地址。如果服务器使用自签名证书，请准备好公开证书或 SHA-256 指纹。',
                             style: TextStyle(
                               color: c.onSurfaceVariant,
                               height: 1.65,

@@ -74,6 +74,11 @@
       return payload;
     } catch (err) {
       if (err instanceof Failure) throw err;
+      if (controller.signal.aborted) {
+        const failure = new Failure('WebUI 请求超时。');
+        failure.timeout = true;
+        throw failure;
+      }
       throw new Failure(route === 'chat/start'
         ? '无法确认消息是否已发送，请先刷新会话，避免重复发送。'
         : '未收到 WebUI 的有效响应，请检查网络与服务地址。');
@@ -185,14 +190,14 @@
     }
     flush(watch);
     if (event === 'done' || event === 'error') unwatch();
-    post({event, streamId: watch.streamId, sessionId: watch.sessionId, text, ...extra});
+    post({event, watchId: watch.id, streamId: watch.streamId, sessionId: watch.sessionId, text, ...extra});
   }
 
   function flush(watch) {
     if (watch.flush) clearTimeout(watch.flush);
     watch.flush = null;
     if (!watch.pendingText || active !== watch) return;
-    post({event: 'delta', streamId: watch.streamId, sessionId: watch.sessionId, text: watch.pendingText});
+    post({event: 'delta', watchId: watch.id, streamId: watch.streamId, sessionId: watch.sessionId, text: watch.pendingText});
     watch.pendingText = '';
   }
 
@@ -315,7 +320,7 @@
     }
   }
 
-  async function perform(op, args) {
+  async function perform(op, args, id) {
     if (op === 'probe') {
       const info = await probe();
       ready = info.ready;
@@ -374,7 +379,9 @@
         const sessionId = identifier(args.sessionId);
         const streamId = identifier(args.streamId);
         unwatch();
-        active = {sessionId, streamId, seq: 0, cursor: '', unnumbered: false, pendingText: ''};
+        // Reattaching to the same stream after navigation gets a fresh watch
+        // id. The host ignores buffered events from the previous document.
+        active = {id, sessionId, streamId, seq: 0, cursor: '', unnumbered: false, pendingText: ''};
         void observe(active);
         return {};
       }
@@ -395,7 +402,7 @@
   window.HermesGo = Object.freeze({
     async request({id, op, args = {}}) {
       try {
-        const data = await perform(op, args || {});
+        const data = await perform(op, args || {}, id);
         post({id, ok: true, data});
       } catch (err) {
         const failure = err instanceof Failure ? err : invalid();
@@ -403,7 +410,7 @@
           ready = false;
           unwatch();
         }
-        post({id, ok: false, error: failure.message, login: failure.login});
+        post({id, ok: false, error: failure.message, login: failure.login, timeout: failure.timeout});
       }
     },
   });

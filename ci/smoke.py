@@ -4,8 +4,11 @@ import json
 import re
 import subprocess
 import time
-from urllib.request import urlopen
 import xml.etree.ElementTree as ET
+
+from fixture import serving
+
+APP = 'io.github.a411763600.hermesgo.preview'
 
 
 def adb(*args):
@@ -19,17 +22,17 @@ def capture(name):
 def visible():
     adb('shell', 'uiautomator', 'dump', '/sdcard/go.xml')
     raw = adb('exec-out', 'cat', '/sdcard/go.xml')
-    Path('results', 'screen.xml').write_bytes(raw)
-    return [e.attrib for e in ET.fromstring(raw).iter('node')]
+    return [e.attrib for e in ET.fromstring(raw).iter('node') if e.get('package') == APP]
 
 
 def label(n):
     return ' '.join([n['text'], n['content-desc']]).strip()
 
 
-def find(text, *, edit=False, timeout=40):
+def find(text, *, edit=False, exact=False, scroll=False, timeout=40):
     deadline = time.monotonic() + timeout
     nodes = []
+    swipes = 0
     while time.monotonic() < deadline:
         try:
             nodes = visible()
@@ -39,15 +42,25 @@ def find(text, *, edit=False, timeout=40):
         for n in nodes:
             if edit and n['class'] == 'android.widget.EditText':
                 return n
-            if not edit and text in label(n):
+            if not edit and (label(n) == text if exact else text in label(n)):
                 return n
+        if scroll and nodes and swipes < 2:
+            # The certificate screen can scroll independently on 360 x 640.
+            w, h = size()
+            adb('shell', 'input', 'swipe', w//2, h*3//4, w//2, h//3, 380)
+            swipes += 1
         time.sleep(1)
-    print([(label(n), n['class'], n['bounds']) for n in nodes], flush=True)
+    print([(label(n), n['class'], n['bounds']) for n in nodes
+           if n['class'] != 'android.widget.EditText'], flush=True)
     raise AssertionError('Missing ' + text)
 
 
 def bounds(n):
     return list(map(int, re.findall(r'-?\d+', n['bounds'])))
+
+
+def size():
+    return tuple(map(int, re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size').decode())[-1]))
 
 
 def tap(n):
@@ -56,50 +69,122 @@ def tap(n):
     time.sleep(0.7)
 
 
-def enter(value):
-    field = find('editor', edit=True)
+def hide_keyboard():
+    # Avoid a stray BACK dismissing the whole route on a hardware-keyboard AVD.
+    status = adb('shell', 'dumpsys', 'input_method')
+    if re.search(rb'\b(?:mInputShown|isInputViewShown)=true\b', status):
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(0.7)
+
+
+def enter(value, *, scroll=False):
+    field = find('editor', edit=True, scroll=scroll)
     tap(field)
     adb('shell', 'input', 'text', value)
     time.sleep(1)
+    hide_keyboard()
 
 
-def stats():
-    with urlopen('http://127.0.0.1:8787/health', timeout=5) as r:
-        return json.load(r)
+def launch():
+    adb('shell', 'am', 'start', '-W', '-n', APP + '/com.hermesgo.hermes_go.MainActivity')
+    time.sleep(4)
+    find('连接服务器')
 
 
-adb('shell', 'am', 'start', '-W', '-n',
-    'io.github.a411763600.hermesgo.preview/com.hermesgo.hermes_go.MainActivity')
-time.sleep(4)
-connect = find('连接服务器')
-capture('connect')
-enter('http://127.0.0.1:8787')
-tap(find('连接服务器'))
-tap(find('继续连接'))
-find('今天想做点什么')
-capture('empty')
-enter('hello')
-# Use the trailing, filled send control on the same row as the composer.
-field = find('editor', edit=True)
-x1, y1, x2, y2 = bounds(field)
-width = int(re.findall(r'(\d+)x\d+', adb('shell', 'wm', 'size').decode())[-1])
-adb('shell', 'input', 'tap', int(width * .899), (y1 + y2)//2)
-time.sleep(3)
-print('After sending', stats(), flush=True)
-if stats()['sends'] == 0:
-    tap(find('发送', timeout=12))
-find('Hermes bridge OK')
-capture('chat')
-tap(find('WebUI'))
-time.sleep(3)
-capture('webui')
-print('After switching to WebUI', stats(), flush=True)
-assert stats()['opened'] == 1
-tap(find('回到聊天'))
-time.sleep(2)
-find('Hermes bridge OK')
-capture('returned')
-result = stats()
-print('Verified', result)
-assert result['loads'] >= 2
-assert result['watches'] == 1 and result['sends'] == 1 and result['opened'] == 1
+def chat(server, prefix=''):
+    find('今天想做点什么')
+    capture(prefix + 'empty')
+    enter('hello')
+    # Use the trailing, filled send control on the same row as the composer.
+    _, top, _, bottom = bounds(find('editor', edit=True))
+    width, _ = size()
+    adb('shell', 'input', 'tap', int(width * .899), (top + bottom)//2)
+    time.sleep(3)
+    print('After sending', server.stats())
+    if server.stats()['sends'] == 0:
+        tap(find('发送', timeout=12))
+    find('Hermes bridge OK')
+    capture(prefix + 'chat')
+    result = server.stats()
+    assert result['watches'] == result['sends'] == 1, result
+    assert result['loads'] >= 1, result
+
+
+def webview(server):
+    launch()
+    capture('connect')
+    enter('http://127.0.0.1:8787')
+    tap(find('连接服务器'))
+    tap(find('继续连接'))
+    chat(server)
+    tap(find('WebUI'))
+    time.sleep(3)
+    capture('webui')
+    print('After switching to WebUI', server.stats())
+    assert server.stats()['opened'] == 1
+    tap(find('回到聊天'))
+    time.sleep(2)
+    find('Hermes bridge OK')
+    capture('returned')
+    result = server.stats()
+    print('Verified WebView', result)
+    assert result['loads'] >= 2
+    assert result['watches'] == result['sends'] == result['opened'] == 1
+    return result
+
+
+def private_chat(server):
+    # Start the second case independently without carrying over the HTTP cookie.
+    adb('shell', 'pm', 'clear', APP)
+    adb('shell', 'wm', 'size', '720x1280')
+    adb('shell', 'wm', 'density', 320)
+    launch()
+    enter('https://127.0.0.1:8788')
+    tap(find('连接服务器', scroll=True))
+    find('核对服务器证书')
+    capture('tls-certificate')
+    incorrect = ('0' if server.fingerprint[0] != '0' else '1') + server.fingerprint[1:]
+    enter(incorrect, scroll=True)
+    tap(find('导入并连接', scroll=True))
+    find('指纹不匹配', scroll=True)
+    capture('tls-wrong-fingerprint')
+    assert server.stats()['logins'] == 0
+    assert server.stats()['auth_checks'] == 0
+    enter(server.fingerprint, scroll=True)
+    tap(find('导入并连接', scroll=True))
+    find('登录 Hermes WebUI')
+    capture('tls-login')
+    enter(server.password)
+    tap(find('登录', exact=True, scroll=True))
+    chat(server, 'tls-')
+    result = server.stats()
+    assert result['logins'] == 1 and result['writes'] == 2, result
+    assert result['opened'] == 0, result
+
+    # Returning to the address retains only the public pin, not the login.
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    tap(find('连接服务器', scroll=True))
+    find('登录 Hermes WebUI')
+    capture('tls-relogin')
+    second = server.stats()
+    assert second['logins'] == 1 and second['auth_checks'] > result['auth_checks'], second
+
+    # A replacement certificate at the same host and port must interrupt login.
+    adb('shell', 'am', 'force-stop', APP)
+    previous = server.fingerprint
+    server.rotate_certificate()
+    assert server.fingerprint != previous
+    launch()
+    tap(find('连接服务器', scroll=True))
+    find('服务器证书已更换')
+    capture('tls-changed')
+    assert server.stats() == second, server.stats()
+    print('Verified pinned HTTPS, re-login and certificate rotation', second)
+    return second
+
+
+if __name__ == '__main__':
+    Path('results').mkdir(exist_ok=True)
+    with serving(8787) as plain, serving(8788, secure=True) as secure:
+        results = {'webview': webview(plain), 'pinned': private_chat(secure)}
+        Path('results', 'counts.json').write_text(json.dumps(results, indent=2))

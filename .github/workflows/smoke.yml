@@ -55,12 +55,13 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put secure show_ime_with_hard_keyboard 0
           adb install -r hermes-go-android.apk
-      - name: Verify chat and WebUI using the local fixture
+      - name: Verify WebView and certificate-bound HTTPS chats on loopback
         run: |
           mkdir -p results
-          python3 ci/fixture.py > /tmp/fixture.log 2>&1 &
           adb reverse tcp:8787 tcp:8787
-          python3 ci/smoke.py
+          adb reverse tcp:8788 tcp:8788
+          # The test process owns both fixtures and their temporary credentials.
+          python3 -u ci/smoke.py
       - name: Collect diagnostic screenshots
         if: always()
         run: |
