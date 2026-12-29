@@ -63,10 +63,7 @@ class _HistoryDrawerState extends State<_HistoryDrawer> {
                           Row(
                             children: [
                               const SizedBox(width: 10),
-                              CustomPaint(
-                                size: const Size.square(24),
-                                painter: Wing(colors.primary),
-                              ),
+                              const HermesLogo(30),
                               const SizedBox(width: 10),
                               const Expanded(
                                 child: Text(

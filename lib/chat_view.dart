@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
+import 'dart:ui' as ui show ImageDescriptor, ImmutableBuffer;
+
+import 'package:markdown/markdown.dart' as md;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -9,6 +13,7 @@ import 'login_store.dart';
 import 'model_catalog.dart';
 
 part 'ui/conversation.dart';
+part 'ui/image_preview.dart';
 part 'ui/history.dart';
 part 'ui/model_picker.dart';
 
@@ -409,6 +414,8 @@ class _ChatViewState extends State<ChatView> {
                 itemBuilder: (context, i) {
                   final message = messages[i];
                   return _Turn(
+                    chat: chat,
+                    snapshots: message.snapshots,
                     text: message.text,
                     user: message.role == 'user',
                     streaming: i == messages.length - 1 && chat.streaming,

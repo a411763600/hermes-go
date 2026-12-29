@@ -12,8 +12,18 @@ abstract interface class HermesApi {
   Stream<Json> get events;
 }
 
+const imageByteLimit = 12 * 1024 * 1024;
+
+bool localImagePath(String path) =>
+    path.length <= 4096 &&
+    (path.startsWith('/') || RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(path)) &&
+    !path.startsWith('//') &&
+    !RegExp(r'[\x00-\x1f\x7f]|[\\/]\.\.([\\/]|$)').hasMatch(path) &&
+    RegExp(r'\.(png|jpe?g|webp|gif|bmp)$', caseSensitive: false).hasMatch(path);
+
 class ChatMessage {
-  const ChatMessage(this.role, this.text);
+  const ChatMessage(this.role, this.text, [this.snapshots = const {}]);
+  final Json snapshots;
   final String role;
   final String text;
 }
@@ -85,6 +95,28 @@ class ChatController extends ChangeNotifier {
 
   void _emit() {
     if (!_disposed) notifyListeners();
+  }
+
+  Future<Uint8List> loadImage(String id, String path, String? snap) async {
+    final identity = identityRevision;
+    if (_disposed || _api == null || id != activeId || !localImagePath(path)) {
+      throw '图片不可用';
+    }
+    final response = await _api.call('media', {
+      'sessionId': id,
+      'path': path,
+      'snap': ?snap,
+    });
+    final bytes = response['bytes'];
+    if (_disposed ||
+        id != activeId ||
+        identity != identityRevision ||
+        bytes is! Uint8List ||
+        bytes.isEmpty ||
+        bytes.length > imageByteLimit) {
+      throw '图片不可用';
+    }
+    return bytes;
   }
 
   void clearError() {
@@ -316,7 +348,11 @@ class ChatController extends ChangeNotifier {
     if (!_current(ticket)) return;
     final loaded = [
       for (final msg in data['messages'] as List)
-        ChatMessage(msg['role'], msg['text']),
+        ChatMessage(
+          msg['role'],
+          msg['text'],
+          msg['snapshots'] is Json ? msg['snapshots'] : const {},
+        ),
     ];
     activeId = data['id'];
     _sessionModel = ModelChoice.fromSession(data);

@@ -283,10 +283,7 @@ class _ConnectionScreenState extends State<ConnectionScreen> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          CustomPaint(
-                            size: const Size.square(50),
-                            painter: Wing(c.primary),
-                          ),
+                          const HermesLogo(64),
                           const SizedBox(height: 28),
                           const Text(
                             '连接你的 Hermes',

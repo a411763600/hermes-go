@@ -31,6 +31,8 @@ class _Response extends Stream<List<int>> implements HttpClientResponse {
     'text/event-stream',
   );
 
+  @override
+  int get contentLength => -1;
   final Stream<List<int>> body;
   @override
   final HttpHeaders headers;
@@ -57,6 +59,41 @@ String _frame(int n, String event, Json data) =>
     'id: reply:$n\r\nevent: $event\r\ndata: ${jsonEncode(data)}\r\n\r\n';
 
 void main() {
+  test(
+    'private images use the signed-in request and exact scoped path',
+    () async {
+      const path = '/root/.hermes/cache/generated/images/a&b+#.png';
+      final args = {'sessionId': 'one', 'path': path, 'snap': 'a' * 64};
+      var calls = 0;
+      final api = PrivateApi((route, body) async {
+        calls++;
+        final uri = Uri.parse(route);
+        expect(uri.path, 'api/media');
+        expect(uri.queryParameters, {
+          'session_id': 'one',
+          'path': path,
+          'snap': 'a' * 64,
+        });
+        expect(body, isNull);
+        if (calls == 2) return _Response.json({'error': 'unavailable'});
+        return _Response(
+          Stream.fromIterable([
+            [1, 2],
+            [3],
+          ]),
+          'image/png',
+        );
+      });
+      addTearDown(api.dispose);
+      expect((await api.call('media', args))['bytes'], [1, 2, 3]);
+      await expectLater(api.call('media', args), throwsA(anything));
+      await expectLater(
+        api.call('media', {...args, 'path': 'https://invalid.example/a.jpg'}),
+        throwsA(anything),
+      );
+      expect(calls, 2);
+    },
+  );
   test('native model routes are provider-specific and usage comes from the full session', () async {
     const choice = {'model': 'alpha', 'model_provider': 'custom:one'};
     final api = PrivateApi((path, body) async {

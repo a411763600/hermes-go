@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -26,6 +27,7 @@ class WebApi implements HermesApi {
   final void Function() onSignedOut;
   final _events = StreamController<Json>.broadcast(sync: true);
   final _pending = <String, Completer<Json>>{};
+  final _images = <String, BytesBuilder>{};
   Future<Json>? _attaching;
   ({String id, String stream})? _watch;
   int _generation = 0;
@@ -130,6 +132,7 @@ class WebApi implements HermesApi {
     final script = _script({'id': id, 'op': op, 'args': args}, source);
     final reply = Completer<Json>();
     _pending[id] = reply;
+    if (op == 'media') _images[id] = BytesBuilder(copy: false);
     if (op == 'watch') {
       _watch = (id: id, stream: args['streamId'] as String);
     } else if (op == 'unwatch' &&
@@ -156,7 +159,14 @@ class WebApi implements HermesApi {
       if (generation != _generation) throw _reloaded;
       final frame = results.first as Json;
       final data = frame['data'];
-      if (frame['ok'] == true && data is Json) return data;
+      if (frame['ok'] == true && data is Json) {
+        if (op == 'media') {
+          final image = _images[id]!;
+          if (image.isEmpty || image.length != data['length']) throw '图片数据不完整。';
+          return {'bytes': image.takeBytes()};
+        }
+        return data;
+      }
       if (frame['login'] == true) {
         reset();
         onSignedOut();
@@ -169,6 +179,7 @@ class WebApi implements HermesApi {
       rethrow;
     } finally {
       _pending.remove(id);
+      _images.remove(id);
     }
   }
 
@@ -212,6 +223,26 @@ class WebApi implements HermesApi {
       return;
     }
     if (frame is! Json) return;
+    final mediaId = frame['mediaId'];
+    if (mediaId != null) {
+      final image = _images[mediaId];
+      final waiter = _pending[mediaId];
+      if (image == null || waiter == null || waiter.isCompleted) return;
+      try {
+        final part = frame['part'];
+        if (part is! String || part.length > 45000) {
+          throw const FormatException();
+        }
+        final bytes = base64Decode(part);
+        if (image.length + bytes.length > imageByteLimit) {
+          throw const FormatException();
+        }
+        image.add(bytes);
+      } on FormatException {
+        waiter.completeError('图片数据异常。');
+      }
+      return;
+    }
     final event = frame['event'];
     if (event == null) {
       final waiter = _pending[frame['id']];
@@ -249,6 +280,7 @@ class WebApi implements HermesApi {
       if (!waiter.isCompleted) waiter.completeError(_reloaded);
     }
     _pending.clear();
+    _images.clear();
   }
 
   void dispose() {

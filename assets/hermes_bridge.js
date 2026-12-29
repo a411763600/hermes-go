@@ -53,7 +53,35 @@
     credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
   };
 
-  async function api(route, {query, body, key} = {}) {
+  // Do not pass large images through a single JS channel frame.
+  async function readImage(res, id) {
+    const limit = 12 * 1024 * 1024;
+    const type = res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    if (!['image/png','image/jpeg','image/gif','image/webp','image/bmp','application/octet-stream'].includes(type)
+      || Number(res.headers.get('Content-Length')) > limit || !res.body) {
+      await res.body?.cancel();
+      throw invalid();
+    }
+    const reader = res.body.getReader();
+    let length = 0;
+    try {
+      for (;;) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        length += value.length;
+        if (length > limit) throw invalid();
+        for (let i=0; i<value.length; i+=32768) {
+          post({mediaId:id, part:btoa(String.fromCharCode(...value.subarray(i,i+32768)))});
+        }
+      }
+      if (!length) throw invalid();
+      return {length};
+    } finally {
+      await reader.cancel().catch(()=>{});
+    }
+  }
+
+  async function api(route, {query, body, key, mediaId} = {}) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 18000);
     try {
@@ -68,6 +96,7 @@
       }
       const res = await window.fetch(endpoint(route, query), params);
       checkResponse(res);
+      if (route === 'media') return await readImage(res, mediaId);
       if (!res.headers.get('Content-Type')?.includes('application/json')) throw invalid();
       const payload = await res.json();
       if (!payload || typeof payload !== 'object' || payload.error) throw invalid();
@@ -147,7 +176,9 @@
           || row._source === 'delegation_wakeup' || row.recovery_control) continue;
       if (typeof _messageIsRenderable === 'function' && !_messageIsRenderable(row)) continue;
       const text = messageText(row);
-      if (present(text)) messages.push({role: row.role, text});
+      if (present(text)) messages.push({role: row.role, text,
+        ...(row._media_snapshots && typeof row._media_snapshots === 'object'
+          ? {snapshots:row._media_snapshots} : {})});
       else if (row.attachments?.length) messages.push({role: row.role, text: '［附件，请在 WebUI 查看］'});
     }
     return messages;
@@ -347,6 +378,15 @@
     if (onLogin()) throw signedOut();
     if (!ready || !isApp()) throw new Failure('请先连接 Hermes WebUI。');
     switch (op) {
+      case 'media': {
+        const path = identifier(args.path);
+        if (path.length>4096 || !/^(?:\/(?!\/)|[a-z]:[\\/])/i.test(path)
+          || /[\x00-\x1f\x7f]|[\\/]\.\.([\\/]|$)/.test(path)
+          || !/\.(png|jpe?g|gif|webp|bmp)$/i.test(path)) throw invalid();
+        const query = {path, session_id:identifier(args.sessionId)};
+        if (/^[a-f0-9]{64}$/.test(args.snap)) query.snap=args.snap;
+        return api('media', {query, mediaId:id});
+      }
       case 'models': {
         const data = await api('models');
         const groups = Array.isArray(data.groups) ? data.groups.filter(Boolean).map(g => ({

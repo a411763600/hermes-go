@@ -104,7 +104,11 @@ List<Json> _transcript(Json session) {
         continue;
       }
     }
-    messages.add({'role': role, 'text': text});
+    messages.add({
+      'role': role,
+      'text': text,
+      if (row['_media_snapshots'] is Json) 'snapshots': row['_media_snapshots'],
+    });
   }
   if (pending != null &&
       _text(session['active_stream_id']) != null &&
@@ -139,6 +143,39 @@ class PrivateApi implements HermesApi {
   @override
   Stream<Json> get events => _events.stream;
 
+  Future<Json> _media(Json args) async {
+    final path = _id(args['path']);
+    if (!localImagePath(path)) throw _invalid;
+    final uri = Uri(
+      path: 'api/media',
+      queryParameters: {
+        'path': path,
+        'session_id': _id(args['sessionId']),
+        if (args['snap'] is String) 'snap': args['snap'] as String,
+      },
+    );
+    final response = await request(uri.toString(), null);
+    final type = response.headers.contentType?.mimeType;
+    if (response.contentLength > imageByteLimit ||
+        !const {
+          'image/png',
+          'image/jpeg',
+          'image/webp',
+          'image/gif',
+          'image/bmp',
+          'application/octet-stream',
+        }.contains(type)) {
+      await response.listen(null).cancel();
+      throw _invalid;
+    }
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(const Duration(seconds: 18))) {
+      if (buffer.length + chunk.length > imageByteLimit) throw _invalid;
+      buffer.add(chunk);
+    }
+    return {'bytes': buffer.takeBytes()};
+  }
+
   Future<Json> _json(String path, [Json? body]) async {
     final response = await request(path, body);
     try {
@@ -165,6 +202,8 @@ class PrivateApi implements HermesApi {
   Future<Json> call(String op, [Json args = const {}]) async {
     if (_closed) throw '连接已关闭。';
     switch (op) {
+      case 'media':
+        return _media(args);
       case 'models':
         return _json('api/models');
       case 'live':

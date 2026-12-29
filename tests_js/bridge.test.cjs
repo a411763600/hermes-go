@@ -24,7 +24,7 @@ function fake(routes = {}, {login = false} = {}) {
   const field = {value: ''};
   let n = 0;
   const page = {
-    URL, Headers, AbortController, TextDecoder, navigator: {},
+    URL, Headers, AbortController, TextDecoder, btoa, navigator: {},
     location: {origin: 'https://example.invalid'},
     document: {
       baseURI: 'https://example.invalid/hermes/',
@@ -73,6 +73,35 @@ function fake(routes = {}, {login = false} = {}) {
   }
   return {page, calls, field, output, request, get, events, terminal};
 }
+
+test('preview uses the current WebUI path, session and snapshot, in bounded frames', async () => {
+  const path = '/tmp/图&1.png', snap = 'a'.repeat(64);
+  const bytes = new Uint8Array(80001).fill(71);
+  const f = fake({media: (params, url) => {
+    equal(url.pathname, '/hermes/api/media');
+    equal(Object.fromEntries(url.searchParams), {path, session_id:'one',snap});
+    equal(params.redirect,'error');
+    equal(params.credentials,'same-origin');
+    return new Response(bytes,{headers:{'Content-Type':'image/png'}});
+  }});
+  await f.get('probe');
+  const response = await f.request('media',{path,sessionId:'one',snap});
+  equal(response.data, {length:bytes.length});
+  const frames = f.output.filter(m=>m.mediaId===response.id);
+  assert.ok(frames.length>1);
+  equal(Buffer.concat(frames.map(m=>Buffer.from(m.part,'base64'))),Buffer.from(bytes));
+});
+
+test('media rejects external paths, wrong formats and oversized responses',async()=>{
+  const f=fake({media: (_,url)=>url.searchParams.get('path')==='/tmp/1.png'
+    ? json({}) : new Response('x',{headers:{'Content-Type':'image/png','Content-Length':'14000000'}})});
+  await f.get('probe');
+  for(const path of ['https://example.invalid/1.jpg','//test/1.png','/tmp/a.svg','/tmp/../1.jpg','/tmp/1.png','/tmp/2.jpg']) {
+    equal((await f.request('media',{sessionId:'one',path})).ok,false);
+  }
+  equal(f.calls.filter(c=>c.route==='media').length,2);
+  equal(f.output.filter(m=>m.mediaId).length,0);
+});
 
 function frame(seq, type, data) {
   return (seq ? 'id: stream:' + seq + '\r\n' : '') +

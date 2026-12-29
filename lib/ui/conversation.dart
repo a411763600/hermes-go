@@ -1,36 +1,21 @@
 part of '../chat_view.dart';
 
-class Wing extends CustomPainter {
-  const Wing(this.color);
-  final Color color;
+class HermesLogo extends StatelessWidget {
+  const HermesLogo(this.size, {super.key});
+  final double size;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final wing = Path()
-      ..moveTo(4, 22)
-      ..quadraticBezierTo(4, 16, 10, 14.5)
-      ..lineTo(45, 5)
-      ..quadraticBezierTo(43, 15, 33, 18)
-      ..lineTo(4, 26)
-      ..close()
-      ..moveTo(4, 29)
-      ..lineTo(35, 20.5)
-      ..quadraticBezierTo(33, 29, 24, 31.5)
-      ..lineTo(4, 37)
-      ..close()
-      ..moveTo(4, 40)
-      ..lineTo(23, 34.8)
-      ..quadraticBezierTo(20, 42, 9, 44)
-      ..lineTo(4, 45)
-      ..close();
-    canvas.save();
-    canvas.scale(size.width / 48, size.height / 48);
-    canvas.drawPath(wing, Paint()..color = color);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(Wing oldDelegate) => oldDelegate.color != color;
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(size * .22),
+    child: Image.asset(
+      'assets/hermes_go.png',
+      width: size,
+      height: size,
+      cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
+      filterQuality: FilterQuality.medium,
+      excludeFromSemantics: true,
+    ),
+  );
 }
 
 class _Welcome extends StatelessWidget {
@@ -60,10 +45,7 @@ class _Welcome extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CustomPaint(
-                size: const Size.square(43),
-                painter: Wing(colors.primary),
-              ),
+              const HermesLogo(58),
               const SizedBox(height: 18),
               const Text(
                 '今天想做点什么？',
@@ -149,10 +131,14 @@ Future<void> _copy(BuildContext context, String text) async {
 
 class _Turn extends StatelessWidget {
   const _Turn({
+    required this.chat,
+    required this.snapshots,
     required this.text,
     required this.user,
     required this.streaming,
   });
+  final ChatController chat;
+  final Json snapshots;
   final String text;
   final bool user;
   final bool streaming;
@@ -223,15 +209,43 @@ class _Turn extends StatelessWidget {
           if (text.isNotEmpty)
             SelectionArea(
               child: MarkdownBody(
+                // The final server snapshot may arrive after identical stream text.
+                key: ValueKey((
+                  chat.identityRevision,
+                  chat.activeId,
+                  jsonEncode(snapshots),
+                )),
                 data: text,
+                inlineSyntaxes: [_MediaSyntax()],
                 selectable: false,
                 softLineBreak: true,
                 // A model reply must not trigger automatic third-party requests.
-                imageBuilder: (uri, title, alt) => TextButton.icon(
-                  onPressed: () => _showLink(context, uri.toString()),
-                  icon: const Icon(Icons.image_outlined),
-                  label: Text(alt == null || alt.isEmpty ? '查看图片链接' : alt),
-                ),
+                imageBuilder: (uri, title, alt) {
+                  final path = _imagePath(uri);
+                  final id = chat.activeId;
+                  if (path != null && id != null && !chat.demo) {
+                    final raw = snapshots[path];
+                    final snap =
+                        raw is String && RegExp(r'^[a-f0-9]{64}$').hasMatch(raw)
+                        ? raw
+                        : null;
+                    return _ImagePreview(
+                      key: ValueKey((
+                        chat,
+                        chat.identityRevision,
+                        id,
+                        path,
+                        snap,
+                      )),
+                      load: () => chat.loadImage(id, path, snap),
+                    );
+                  }
+                  return TextButton.icon(
+                    onPressed: () => _showLink(context, uri.toString()),
+                    icon: const Icon(Icons.image_outlined),
+                    label: Text(alt == null || alt.isEmpty ? '查看图片链接' : alt),
+                  );
+                },
                 onTapLink: (label, url, title) {
                   if (url != null && url.isNotEmpty) _showLink(context, url);
                 },

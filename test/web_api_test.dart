@@ -62,6 +62,22 @@ void main() {
     api = page.api;
   });
   tearDown(() => api.dispose());
+  test('only reassemble image frames for a matching active request', () async {
+    await api.attach();
+    page.handle = (req) {
+      page.post({'mediaId': 'unrelated', 'part': 'AAAA'});
+      for (final part in ['AQI=', 'Aw==']) {
+        page.post({'mediaId': req['id'], 'part': part});
+      }
+      page.post({
+        'id': req['id'],
+        'ok': true,
+        'data': {'length': 3},
+      });
+      return 0;
+    };
+    expect((await api.call('media'))['bytes'], [1, 2, 3]);
+  });
 
   test('concurrent attaches share a native handshake and one probe', () async {
     final results = await Future.wait([api.attach(), api.attach()]);
