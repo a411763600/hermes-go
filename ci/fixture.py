@@ -32,6 +32,12 @@ PAGE = b"""<!doctype html>
 SESSION = {"session_id": "preview", "title": "Preview session", "profile": "default"}
 STREAM = "preview-stream"
 TOKENS = ("Hermes ", "bridge ", "OK")
+MODEL_DATA = dict(active_provider="custom:fixture", default_model="standard", groups=[
+    dict(provider="Preview", provider_id="custom:fixture",
+         models=[dict(id="standard", label="Standard")],
+         extra_models=[dict(id="extra", label="Extended")]),
+    dict(provider="Second", provider_id="second", models=[dict(id="standard", label="Other Standard")]),
+])
 
 
 def ephemeral_certificate():
@@ -59,6 +65,8 @@ class Fixture(ThreadingHTTPServer):
     def __init__(self, port, *, secure=False):
         self.secure = secure
         self.created = self.finished = False
+        self.model = "standard"
+        self.provider = "custom:fixture"
         self.counts = dict(sends=0, loads=0, watches=0, opened=0, logins=0, writes=0, auth_checks=0)
         self.lock = Lock()
         self.password = secrets.token_hex(8)
@@ -142,6 +150,10 @@ class Handler(BaseHTTPRequestHandler):
                                "oidc_enabled": False, "passkeys_enabled": False})
         if not self.demo():
             return self.reply({"error": "Fixture cookie missing"}, 401)
+        if url.path == "/api/models":
+            return self.reply(MODEL_DATA)
+        if url.path == "/api/models/live" and query.get("provider") == ["custom:fixture"]:
+            return self.reply({"models": [{"id": "live", "label": "Live Model"}]})
         if url.path == "/api/sessions":
             return self.reply({"sessions": [SESSION] if self.server.created else [],
                                "active_profile": "default"})
@@ -163,7 +175,10 @@ class Handler(BaseHTTPRequestHandler):
                     if self.server.finished:
                         messages.append({"role": "assistant", "content": "".join(TOKENS)})
                     running = self.server.counts["sends"] and not self.server.finished
-                row = dict(SESSION, messages=messages, active_stream_id=STREAM if running else None)
+                row = dict(SESSION, messages=messages, active_stream_id=STREAM if running else None,
+                           model=self.server.model, model_provider=self.server.provider)
+                if self.server.finished:
+                    row.update(input_tokens=1234, output_tokens=266, cache_read_tokens=800, cache_write_tokens=10)
                 return self.reply(row if url.path.endswith("/status") else {"session": row})
         self.reply({"error": "Unknown fixture route"}, 404)
 
@@ -190,14 +205,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"error": "Missing or incorrect CSRF token"}, 403)
             with self.server.lock:
                 self.server.counts["writes"] += 1
-        if self.path == "/api/session/new":
+        if self.path in ("/api/session/new", "/api/session/update"):
+            if self.path == "/api/session/update" and request.get("session_id") != SESSION["session_id"]:
+                return self.reply({"error": "Expected current session"}, 400)
+            if self.server.secure:
+                expected = "extra" if self.path.endswith("new") else "live"
+                if request.get("model") != expected or request.get("model_provider") != self.server.provider:
+                    return self.reply({"error": "Incorrect model selection"}, 400)
+                self.server.model = expected
             self.server.created = True
-            return self.reply({"session": SESSION})
+            return self.reply({"session": dict(SESSION, model=self.server.model, model_provider=self.server.provider)})
         if (self.path == "/api/chat/start" and self.server.created
                 and request.get("session_id") == SESSION["session_id"]
                 and request.get("message") == "hello"):
             if self.server.secure and not self.headers.get("Idempotency-Key"):
                 return self.reply({"error": "Missing send key"}, 400)
+            if self.server.secure and (request.get("model") != self.server.model or
+                                       request.get("model_provider") != self.server.provider):
+                return self.reply({"error": "Send route differs from chosen model"}, 400)
             with self.server.lock:
                 self.server.counts["sends"] += 1
                 self.server.finished = False

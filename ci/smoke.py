@@ -120,6 +120,7 @@ def chat(server, prefix=''):
     if server.stats()['sends'] == 0:
         tap(find('发送', timeout=12))
     find('Hermes bridge OK')
+    find('累计 1,500 Token')
     capture(prefix + 'chat')
     result = server.stats()
     assert result['watches'] == result['sends'] == 1, result
@@ -195,38 +196,69 @@ def private_chat(server):
     capture('tls-login')
     before_password = server.stats()
     assert before_password['auth_checks'] == 1 and before_password['logins'] == 0, before_password
-    enter(server.password)
+    tap(find('下次自动登录', scroll=True))
+    capture('tls-opt-in')
+    enter(server.password, scroll=True)
     tap(find('登录', exact=True, scroll=True))
+    find('今天想做点什么')
+    tap(find('Standard'))
+    find('Live Model', scroll=True)
+    capture('models')
+    tap(find('Extended'))
+    time.sleep(2)
+    find('Extended')
     chat(server, 'tls-')
     result = server.stats()
     assert result['logins'] == 1 and result['writes'] == 2, result
     assert result['opened'] == 0, result
 
-    # Returning to the address retains only the public pin, not the login.
     hide_keyboard()
+    tap(find('累计 1,500 Token'))
+    find('会话用量')
+    find('1,234')
+    find('266')
+    capture('usage')
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-    find('连接你的 Hermes')
-    # Android can restore the address field's focus and the IME when popping
-    # the chat route. On a small device the keyboard covers the connect button.
-    find('editor', edit=True)
-    hide_keyboard()
-    try:
-        tap(find('连接服务器', timeout=8))
-    except AssertionError:
-        tap(find('editor', edit=True))
-        adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
-    find('登录 Hermes WebUI')
-    capture('tls-relogin')
+    time.sleep(1)
+    tap(find('Extended'))
+    tap(find('Live Model', scroll=True))
+    time.sleep(2)
+    find('Live Model')
+    assert server.model == 'live' and server.stats()['writes'] == 3
+
+    # One press keeps this activity and session, two presses background it.
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    time.sleep(.4)
+    capture('back-hint')
+    find('Hermes bridge OK')
+    time.sleep(2.2)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    time.sleep(.35)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    time.sleep(2)
+    assert not visible(), 'Chat stayed in the foreground after double back'
+    adb('shell', 'am', 'start', '-W', '-n', APP + '/com.hermesgo.hermes_go.MainActivity')
+    find('Hermes bridge OK')
+    find('累计 1,500 Token')
+    assert server.stats()['logins'] == 1
+    capture('resumed')
+
+    # A cold start verifies the certificate before using the opt-in login.
+    adb('shell', 'am', 'force-stop', APP)
+    adb('shell', 'am', 'start', '-W', '-n', APP + '/com.hermesgo.hermes_go.MainActivity')
+    find('今天想做点什么')
+    find('Live Model')
+    capture('auto-login')
     second = server.stats()
-    assert second['logins'] == 1 and second['auth_checks'] > result['auth_checks'], second
+    assert second['logins'] == 2 and second['auth_checks'] == 2, second
+    assert second['sends'] == 1 and second['watches'] == 1, second
 
     # A replacement certificate at the same host and port must interrupt login.
     adb('shell', 'am', 'force-stop', APP)
     previous = server.fingerprint
     server.rotate_certificate()
     assert server.fingerprint != previous
-    launch()
-    tap(find('连接服务器', scroll=True))
+    adb('shell', 'am', 'start', '-W', '-n', APP + '/com.hermesgo.hermes_go.MainActivity')
     review_certificate(server, changed=True)
     assert server.stats() == second, server.stats()
     print('Verified pinned HTTPS, re-login and certificate rotation', second)
