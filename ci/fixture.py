@@ -153,12 +153,35 @@ class Handler(BaseHTTPRequestHandler):
                                "oidc_enabled": False, "passkeys_enabled": False})
         if not self.demo():
             return self.reply({"error": "Fixture cookie missing"}, 401)
+        if url.path == "/api/skills/usage":
+            return self.reply(dict(total_invocations=12, unique_skills_used=1,
+                                   usage={"research": dict(use_count=10, view_count=2, patch_count=0)}))
+        if url.path == "/api/insights":
+            from datetime import date, timedelta
+            days = int(query['days'][0])
+            daily = []
+            for i in reversed(range(days)):
+                n = (i * 17 + 7) % 23 + 3
+                daily.append(dict(date=str(date.today()-timedelta(days=i)), input_tokens=n*800,
+                                  output_tokens=n*200, total_tokens=n*1000, cache_read_tokens=n*400,
+                                  cost=n*.003))
+            t = sum(r['total_tokens'] for r in daily)
+            models = [dict(model=name, total_tokens=t*k//10, input_tokens=t*k*8//100,
+                           output_tokens=t*k*2//100, cost=t*k*.0000003, sessions=days,
+                           cache_hit_percent=50) for name, k in [('Standard', 7), ('Extended', 3)]]
+            return self.reply(dict(total_sessions=days*2, total_messages=days*9,
+                total_input_tokens=t*8//10, total_output_tokens=t*2//10, total_tokens=t,
+                total_cache_read_tokens=t*4//10, total_cache_hit_percent=50, total_cost=t*.000003,
+                period_days=days, daily_tokens=daily, models=models,
+                activity_by_hour=[dict(hour=i, sessions=sum(j%15+7 == i for j in range(days*2))) for i in range(24)],
+                activity_by_day=[dict(day=d, sessions=sum((date.today()-timedelta(days=j)).weekday()==i for j in range(days))*2)
+                                 for i,d in enumerate('Mon Tue Wed Thu Fri Sat Sun'.split())]))
         if url.path == "/api/models":
             return self.reply(MODEL_DATA)
         if url.path == "/api/models/live" and query.get("provider") == ["custom:fixture"]:
             return self.reply({"models": [{"id": "live", "label": "Live Model"}]})
         if url.path == "/api/sessions":
-            return self.reply({"sessions": [SESSION] if self.server.created else [],
+            return self.reply({"sessions": [SESSION, dict(SESSION, session_id="alpha", title="Research A", active_stream_id="alpha-stream", is_streaming=True)] if self.server.created else [],
                                "active_profile": "default"})
         if (url.path == "/api/chat/stream" and query.get("stream_id") == [STREAM]
                 and self.server.counts["sends"]):
