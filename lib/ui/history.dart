@@ -35,7 +35,6 @@ class _HistoryDrawerState extends State<_HistoryDrawer> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final chat = widget.chat;
-    final idle = !chat.busy && !chat.streaming;
     final query = _search.text.trim().toLowerCase();
     final filtered = query.isEmpty
         ? chat.sessions
@@ -115,9 +114,26 @@ class _HistoryDrawerState extends State<_HistoryDrawer> {
                           ListTile(
                             leading: const Icon(Icons.edit_square, size: 21),
                             title: const Text('新建对话'),
-                            enabled: idle,
                             onTap: () => _closeAnd(widget.onNew),
                           ),
+                          if (!chat.demo)
+                            ListTile(
+                              leading: const Icon(
+                                Icons.bar_chart_rounded,
+                                size: 22,
+                              ),
+                              title: const Text('使用统计'),
+                              onTap: () {
+                                final navigator = Navigator.of(context);
+                                _closeAnd(
+                                  () => navigator.push<void>(
+                                    MaterialPageRoute(
+                                      builder: (_) => _InsightsPage(chat),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
                           if (!chat.demo)
                             ListTile(
                               leading: const Icon(
@@ -159,7 +175,7 @@ class _HistoryDrawerState extends State<_HistoryDrawer> {
                               else
                                 IconButton(
                                   tooltip: '刷新历史',
-                                  onPressed: idle ? chat.refreshSessions : null,
+                                  onPressed: chat.refreshSessions,
                                   icon: const Icon(
                                     Icons.refresh_rounded,
                                     size: 19,
@@ -167,17 +183,6 @@ class _HistoryDrawerState extends State<_HistoryDrawer> {
                                 ),
                             ],
                           ),
-                          if (chat.streaming)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                              child: Text(
-                                '回复结束后可切换对话',
-                                style: TextStyle(
-                                  color: colors.onSurfaceVariant,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
                           if (filtered.isEmpty && !chat.busy)
                             Padding(
                               padding: const EdgeInsets.symmetric(vertical: 22),
@@ -196,7 +201,22 @@ class _HistoryDrawerState extends State<_HistoryDrawer> {
                       itemBuilder: (context, index) {
                         final session = filtered[index];
                         return ListTile(
-                          enabled: idle,
+                          trailing: chat.needsReview(session.id)
+                              ? Icon(
+                                  Icons.error_outline_rounded,
+                                  color: colors.error,
+                                  semanticLabel: '发送待确认',
+                                )
+                              : chat.generating(session.id)
+                              ? Text(
+                                  '生成中',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: colors.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                )
+                              : null,
                           selected: chat.activeId == session.id,
                           selectedTileColor: colors.surfaceContainer,
                           selectedColor: colors.onSurface,

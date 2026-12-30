@@ -202,6 +202,15 @@ class PrivateApi implements HermesApi {
   Future<Json> call(String op, [Json args = const {}]) async {
     if (_closed) throw '连接已关闭。';
     switch (op) {
+      case 'insights':
+        final query = args['days'] is int
+            ? {'days': args['days'].toString()}
+            : {'start': _id(args['start']), 'end': _id(args['end'])};
+        return _json(
+          Uri(path: 'api/insights', queryParameters: query).toString(),
+        );
+      case 'skills':
+        return _json('api/skills/usage');
       case 'media':
         return _media(args);
       case 'models':
@@ -232,7 +241,13 @@ class PrivateApi implements HermesApi {
                   row['archived'] != true &&
                   row['hidden'] != true &&
                   row['is_cli_session'] != true)
-                _summary(row),
+                {
+                  ..._summary(row),
+                  if ((row['is_streaming'] ??
+                          (_text(row['active_stream_id']) != null)) ==
+                      true)
+                    'running': true,
+                },
           ],
         };
       case 'new':

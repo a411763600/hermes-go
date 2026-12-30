@@ -103,6 +103,20 @@ test('media rejects external paths, wrong formats and oversized responses',async
   equal(f.output.filter(m=>m.mediaId).length,0);
 });
 
+test('running sessions and insights respect the configured WebUI base and date range',async()=>{
+  const f=fake({
+    sessions:()=>json({sessions:[{session_id:'a',title:'active',is_streaming:true}]}),
+    insights:(_,url)=>json({query:Object.fromEntries(url.searchParams)}),
+    'skills/usage':()=>json({total_invocations:12}),
+  });
+  await f.get('probe');
+  equal((await f.get('list')).sessions[0].running,true);
+  equal((await f.get('insights',{days:7})).query,{days:'7'});
+  const dates={start:'2026-06-01',end:'2026-06-04'};
+  equal((await f.get('insights',dates)).query,dates);
+  equal((await f.get('skills')).total_invocations,12);
+});
+
 function frame(seq, type, data) {
   return (seq ? 'id: stream:' + seq + '\r\n' : '') +
     'event: ' + type + '\r\ndata: ' + JSON.stringify(data) + '\r\n\r\n';

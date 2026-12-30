@@ -55,6 +55,14 @@ def check(home, *, private=False):
     sys.path.insert(0, str(ROOT / "upstream" / "webui"))
     # Import the actual request handlers, without the production boot sequence.
     from server import QuietHTTPServer, Handler
+    # This fixture has no agent installed. Supply only its skill inventory;
+    # the real WebUI still reads and aggregates the temporary usage file.
+    from api import routes
+    skills = home / ".hermes" / "skills"
+    skills.mkdir(parents=True, exist_ok=True)
+    (skills / ".usage.json").write_text(
+        '{"preview":{"use_count":3,"view_count":1,"patch_count":1}}', encoding="utf-8")
+    routes._skills_list_from_dir = lambda directory: {"skills": [{"name": "preview"}]}
 
     with QuietHTTPServer(("127.0.0.1", 0), Handler) as server:
         if private:

@@ -87,6 +87,20 @@ void main() {
       expect(loaded['input_tokens'], 0);
       expect(loaded['output_tokens'], 0);
       expect(loaded['messages'], isList);
+      final insights = await api.call('insights', {'days': 7});
+      expect(insights['period_days'], 7);
+      expect(insights['daily_tokens'], hasLength(7));
+      expect(
+        insights['total_tokens'],
+        insights['total_input_tokens'] + insights['total_output_tokens'],
+      );
+      final custom = await api.call('insights', {
+        'start': '2024-02-28',
+        'end': '2024-03-01',
+      });
+      expect(custom['period_days'], 3);
+      expect(custom['mode'], 'custom');
+      expect((await api.call('skills'))['total_invocations'], 5);
       final media = await api.call('media', {
         'sessionId': created['id'],
         'path': utf8.decode(base64Decode(info[3])),

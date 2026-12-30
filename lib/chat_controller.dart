@@ -88,7 +88,23 @@ class ChatController extends ChangeNotifier {
   int identityRevision = 0;
   int _epoch = 0;
   int _listEpoch = 0;
-  Timer? _timer;
+  int _connectionEpoch = 0;
+  final _pendingPosts = <String, Future<Json>>{};
+  final _running = <String>{};
+  final _draftKeys = <String, Object>{};
+  Object _blankDraft = Object();
+  Object get draftKey =>
+      activeId == null ? _blankDraft : _draftKeys[activeId] ?? activeId!;
+  bool generating(String id) =>
+      _running.contains(id) ||
+      _pendingPosts.containsKey(id) ||
+      (activeId == id && streaming);
+
+  Future<Json> insights(Json range) => _api!.call('insights', range);
+  Future<Json> skillUsage() => _api!.call('skills');
+  final _sampleTimers = <String, Timer>{};
+  final _backgroundFailures = <String>{};
+  bool needsReview(String id) => _backgroundFailures.contains(id);
   Timer? _stopCheck;
   bool _current(int ticket) => !_disposed && ticket == _epoch;
 
@@ -129,7 +145,6 @@ class ChatController extends ChangeNotifier {
   }
 
   void _leaveStream() {
-    _timer?.cancel();
     _stopCheck?.cancel();
     final previous = _stream;
     _stream = null;
@@ -144,7 +159,9 @@ class ChatController extends ChangeNotifier {
   }
 
   void newChat() {
-    if (busy) return;
+    if (_disposed) return;
+    if (busy && activeId == null) _blankDraft = Object();
+    busy = false;
     _epoch++;
     _leaveStream();
     messages = [];
@@ -158,6 +175,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void suspend() {
+    _connectionEpoch++;
     if (busy && activeId != null) _uncertain = true;
     _epoch++;
     _listEpoch++;
@@ -171,6 +189,11 @@ class ChatController extends ChangeNotifier {
     identityRevision++;
     suspend();
     sessions = [];
+    _running.clear();
+    _backgroundFailures.clear();
+    _pendingPosts.clear();
+    _draftKeys.clear();
+    _blankDraft = Object();
     _profile = null;
     _memory = null;
     _preferred = null;
@@ -182,6 +205,9 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final timer in _sampleTimers.values) {
+      timer.cancel();
+    }
     suspend();
     _subscription?.cancel();
     super.dispose();
@@ -205,10 +231,19 @@ class ChatController extends ChangeNotifier {
         }
         if (catalog == null) unawaited(refreshModels());
       }
+      final rows = (reply['sessions'] as List).whereType<Json>();
+      final ids = rows.map((s) => s['id']).toSet();
       sessions = [
-        for (final row in reply['sessions'] as List)
-          ChatSession(row['id'], row['title']),
+        for (final session in sessions)
+          if (!ids.contains(session.id) && generating(session.id)) session,
+        for (final row in rows) ChatSession(row['id'], row['title']),
       ];
+      _running
+        ..clear()
+        ..addAll(
+          rows.where((s) => s['running'] == true).map((s) => s['id'] as String),
+        );
+      if (streaming && activeId != null) _running.add(activeId!);
     } catch (e) {
       if (_disposed || ticket != _listEpoch) return;
       error = e.toString();
@@ -320,18 +355,39 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> selectSession(String id) async {
-    if (busy || _disposed) return;
+    if (_disposed) return;
     final ticket = ++_epoch;
     _leaveStream();
+    if (id != activeId) {
+      if (busy && activeId == null) _blankDraft = Object();
+      activeId = id;
+      title = sessions.where((s) => s.id == id).firstOrNull?.title ?? '加载中…';
+      messages = [];
+      usage = const SessionUsage();
+      _sessionModel = null;
+      _readOnly = false;
+      _uncertain = true;
+    }
     busy = true;
     error = status = null;
     _emit();
     try {
       if (demo) {
-        messages = [...?_samples[id]];
+        messages = _samples[id] ?? [];
+        _stream = _sampleTimers.containsKey(id) ? id : null;
         title = sessions.firstWhere((s) => s.id == id).title;
         activeId = id;
       } else {
+        // Wait only for this conversation's pending POST before reloading it.
+        final pending = _pendingPosts[id];
+        if (pending != null) {
+          try {
+            await pending;
+          } catch (_) {
+            /* Reconcile from the server below. */
+          }
+          if (!_current(ticket)) return;
+        }
         await _load(id, ticket);
       }
     } catch (e) {
@@ -358,7 +414,16 @@ class ChatController extends ChangeNotifier {
           msg['snapshots'] is Json ? msg['snapshots'] : const {},
         ),
     ];
+    if (_settlingTicket == ticket &&
+        activeId != null &&
+        data['id'] != activeId) {
+      _draftKeys[data['id'] as String] = draftKey;
+      _draftKeys[activeId!] = Object();
+    }
     activeId = data['id'];
+    if (_backgroundFailures.remove(id)) {
+      error = '上次发送未确认，请核对当前记录。';
+    }
     _sessionModel = ModelChoice.fromSession(data);
     usage = SessionUsage.fromSession(data);
     messages = loaded;
@@ -371,6 +436,11 @@ class ChatController extends ChangeNotifier {
         ? '仅显示最近的消息，完整记录请打开 WebUI'
         : null;
     final stream = data['streamId'] as String?;
+    if (stream == null) {
+      _running.remove(id);
+    } else {
+      _running.add(id);
+    }
     if (stream != null && resume) {
       await _watch(stream, ticket);
     } else if (stream != null) {
@@ -381,6 +451,7 @@ class ChatController extends ChangeNotifier {
 
   Future<void> _watch(String stream, int ticket) async {
     _stream = stream;
+    _running.add(activeId!);
     status = '正在生成…';
     _emit();
     try {
@@ -395,10 +466,11 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<void> send(String text) async {
+  Future<void> send(String text, {void Function(Object key)? onUnsent}) async {
     text = text.trim();
     if (_disposed || text.isEmpty || busy || streaming) return;
     if (_readOnly || _uncertain) {
+      onUnsent?.call(draftKey);
       error = _readOnly ? '此会话只读，请新建对话。' : '上次发送结果未确认，请先刷新会话。';
       _emit();
       return;
@@ -408,16 +480,21 @@ class ChatController extends ChangeNotifier {
       return;
     }
     final ticket = ++_epoch;
+    final connection = _connectionEpoch;
+    final draft = _blankDraft;
+    var id = activeId;
+    var model = _sessionModel;
+    final preference = _preferred;
     busy = true;
     error = null;
     status = '正在发送…';
     _emit();
     var posted = false;
     try {
-      if (activeId == null) {
+      if (id == null) {
         if (_restoring != null) await _restoring;
-        if (!_current(ticket)) return;
-        final selected = _preferred;
+        if (connection != _connectionEpoch) return;
+        final selected = preference ?? _preferred;
         if (selected != null &&
             catalog != null &&
             catalog!.resolve(selected) == null &&
@@ -425,35 +502,69 @@ class ChatController extends ChangeNotifier {
           throw '已记住的模型当前不可用，请重新选择模型。';
         }
         final created = await _api!.call('new', selected?.route ?? const {});
-        if (!_current(ticket)) return;
-        activeId = created['id'];
+        if (connection != _connectionEpoch) return;
+        id = created['id'] as String;
         final confirmed = ModelChoice.fromSession(created);
-        _sessionModel = confirmed ?? selected;
-        usage = SessionUsage.fromSession(created);
-        title = String.fromCharCodes(text.runes.take(26));
-        sessions = [ChatSession(activeId!, title), ...sessions];
+        model = confirmed ?? selected;
+        final label = String.fromCharCodes(text.runes.take(26));
+        _draftKeys[id] = draft;
+        if (_blankDraft == draft) _blankDraft = Object();
+        sessions = [
+          ChatSession(id, label),
+          ...sessions.where((s) => s.id != id),
+        ];
+        if (_current(ticket)) {
+          activeId = id;
+          _sessionModel = model;
+          usage = SessionUsage.fromSession(created);
+          title = label;
+        }
         if (selected != null &&
             confirmed != null &&
             !(catalog?.resolve(confirmed) ?? confirmed).same(selected)) {
           throw '服务器采用了其他模型，消息未发送。请核对模型后再发送。';
         }
       }
-      messages = [...messages, ChatMessage('user', text)];
-      _emit();
+      if (_current(ticket)) messages = [...messages, ChatMessage('user', text)];
       posted = true;
-      final data = await _api!.call('send', {
-        'sessionId': activeId,
+      final post = _api!.call('send', {
+        'sessionId': id,
         'text': text,
         'key': 'go-${_key()}',
-        ...?_sessionModel?.route,
+        ...?model?.route,
       });
-      if (!_current(ticket)) return;
+      _pendingPosts[id] = post;
+      _emit();
+      final Json data;
+      try {
+        data = await post;
+      } finally {
+        if (_pendingPosts[id] == post) _pendingPosts.remove(id);
+      }
+      if (connection != _connectionEpoch) return;
+      _running.add(id);
+      if (!_current(ticket)) {
+        _emit();
+        unawaited(refreshSessions());
+        return;
+      }
       await _watch(data['streamId'], ticket);
     } catch (e) {
       if (_current(ticket)) {
         _uncertain = posted;
         status = null;
         error = posted ? '$e 请先刷新核对发送结果。' : e.toString();
+      } else if (connection == _connectionEpoch) {
+        if (id != null) {
+          _backgroundFailures.add(id);
+        } else {
+          if (activeId != null) _blankDraft = draft;
+          error = '新对话未能发送，请检查连接。';
+        }
+        _emit();
+      }
+      if (!posted && connection == _connectionEpoch) {
+        onUnsent?.call(id == null ? draft : _draftKeys[id] ?? id);
       }
     } finally {
       if (_current(ticket)) {
@@ -480,6 +591,7 @@ class ChatController extends ChangeNotifier {
       case 'error':
         final failed = event['event'] == 'error';
         final id = event['sessionId'] as String? ?? activeId;
+        _running.remove(activeId);
         _stream = null;
         _stopping = null;
         _stopCheck?.cancel();
@@ -519,6 +631,8 @@ class ChatController extends ChangeNotifier {
     final stream = _stream;
     if (stream == null || _disposed || _stopping == stream) return;
     if (demo) {
+      _sampleTimers.remove(activeId)?.cancel();
+      _running.remove(activeId);
       _leaveStream();
       status = null;
       _emit();
@@ -548,6 +662,8 @@ class ChatController extends ChangeNotifier {
     error = status = null;
     if (activeId == null) {
       activeId = _key();
+      _draftKeys[activeId!] = _blankDraft;
+      _blankDraft = Object();
       title = String.fromCharCodes(text.runes.take(24));
       sessions = [ChatSession(activeId!, title), ...sessions];
     }
@@ -556,25 +672,31 @@ class ChatController extends ChangeNotifier {
         : text.contains('工作') || text.contains('安排')
         ? '可以把今天分成三个时间段。\n\n1. **上午**　专注完成最重要的一件事。\n2. **下午**　处理沟通和协作。\n3. **下班前**　复盘进度，记录明天的第一步。'
         : '你好，我是 **Hermes Go**。\n\n这里是离线演示，回复来自预置示例。你可以试试停止生成、打开历史记录或新建对话。\n\n连接你的 Hermes WebUI 后，就能与服务器上的模型聊天。';
-    _stream = _key();
+    final id = activeId!;
+    _stream = id;
+    _running.add(id);
     final units = reply.runes.toList();
     messages = [
       ...messages,
       ChatMessage('user', text),
       const ChatMessage('assistant', ''),
     ];
-    _samples[activeId!] = messages;
+    final transcript = _samples[id] = messages;
     _emit();
     var n = 0;
-    _timer = Timer.periodic(const Duration(milliseconds: 32), (timer) {
+    _sampleTimers[id] = Timer.periodic(const Duration(milliseconds: 32), (
+      timer,
+    ) {
       n = min(n + 2, units.length);
-      messages.last = ChatMessage(
+      transcript.last = ChatMessage(
         'assistant',
         String.fromCharCodes(units.take(n)),
       );
       if (n == units.length) {
         timer.cancel();
-        _stream = null;
+        _sampleTimers.remove(id);
+        _running.remove(id);
+        if (activeId == id) _stream = null;
       }
       _emit();
     });

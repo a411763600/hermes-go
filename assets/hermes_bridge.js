@@ -378,6 +378,13 @@
     if (onLogin()) throw signedOut();
     if (!ready || !isApp()) throw new Failure('请先连接 Hermes WebUI。');
     switch (op) {
+      case 'insights': {
+        const query = Number.isInteger(args.days)
+          ? {days:String(args.days)} : {start:identifier(args.start), end:identifier(args.end)};
+        return api('insights',{query});
+      }
+      case 'skills':
+        return api('skills/usage');
       case 'media': {
         const path = identifier(args.path);
         if (path.length>4096 || !/^(?:\/(?!\/)|[a-z]:[\\/])/i.test(path)
@@ -414,7 +421,8 @@
         if (!Array.isArray(data.sessions)) throw invalid();
         const sessions = data.sessions
           .filter(s => present(s?.session_id) && !s.archived && !s.hidden && !s.is_cli_session)
-          .map(summary);
+          .map(s => (s.is_streaming ?? present(s.active_stream_id))
+            ? {...summary(s), running:true} : summary(s));
         return {sessions, activeProfile: data.active_profile || null};
       }
       case 'new': {

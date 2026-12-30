@@ -270,6 +270,85 @@ void main() {
     },
   );
 
+  test(
+    'newest selection wins even while loading a different session',
+    () async {
+      final old = Completer<Json>();
+      api.handlers['load'] = (args) =>
+          args['sessionId'] == 'a' ? old.future : _snapshot('b');
+      final first = chat.selectSession('a');
+      await chat.selectSession('b');
+      old.complete(_snapshot('a', stream: 'a-stream'));
+      await first;
+      expect(chat.activeId, 'b');
+      expect(chat.busy, isFalse);
+      expect(api.requests('watch'), isEmpty);
+    },
+  );
+
+  test(
+    'creating a session in the background sends once to its own id',
+    () async {
+      final created = Completer<Json>();
+      api.handlers['new'] = (_) => created.future;
+      final draft = chat.draftKey;
+      final sending = chat.send('first');
+      await chat.selectSession('b');
+      created.complete({'id': 'a'});
+      await sending;
+      expect(api.requests('send').single['sessionId'], 'a');
+      expect(api.requests('watch'), isEmpty);
+      expect(chat.activeId, 'b');
+      expect(chat.messages.last.text, _reply['text']);
+      await chat.selectSession('a');
+      expect(chat.draftKey, draft);
+      expect(api.requests('stop'), isEmpty);
+    },
+  );
+
+  test(
+    'pending POST cannot switch the view back or replace a different stream',
+    () async {
+      final accepted = Completer<Json>();
+      api.handlers['send'] = (a) =>
+          a['sessionId'] == 'a' ? accepted.future : {'streamId': 'turn-2'};
+      await chat.selectSession('a');
+      final first = chat.send('first');
+      await chat.selectSession('b');
+      await chat.send('second');
+      accepted.complete({'streamId': 'turn-1'});
+      await first;
+      api.event('delta', text: 'stale');
+      api.event('delta', text: 'current', id: 'b', stream: 'turn-2');
+      expect(chat.messages.last.text, 'current');
+      expect(chat.activeId, 'b');
+      expect(api.requests('watch').single['streamId'], 'turn-2');
+      expect(api.requests('send').map((r) => r['sessionId']), ['a', 'b']);
+      expect(api.requests('stop'), isEmpty);
+    },
+  );
+
+  test(
+    'returning during an unconfirmed send waits for that POST only',
+    () async {
+      final accepted = Completer<Json>();
+      api.handlers['send'] = (_) => accepted.future;
+      await chat.selectSession('a');
+      final first = chat.send('first');
+      chat.newChat();
+      api.handlers['load'] = (_) => _snapshot('a', stream: 'turn-1');
+      final back = chat.selectSession('a');
+      await chat.send('duplicate');
+      expect(chat.busy, isTrue);
+      expect(api.requests('load'), hasLength(1));
+      accepted.complete({'streamId': 'turn-1'});
+      await Future.wait([first, back]);
+      expect(api.requests('send'), hasLength(1));
+      expect(api.requests('watch'), hasLength(1));
+      expect(chat.streaming, isTrue);
+    },
+  );
+
   test('late snapshot cannot replace a new session after suspension', () async {
     final previous = Completer<Json>();
     api.handlers['load'] = (_) => previous.future;

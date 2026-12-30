@@ -15,6 +15,7 @@ import 'model_catalog.dart';
 part 'ui/conversation.dart';
 part 'ui/image_preview.dart';
 part 'ui/history.dart';
+part 'ui/insights.dart';
 part 'ui/model_picker.dart';
 
 class ChatView extends StatefulWidget {
@@ -41,12 +42,12 @@ class _ChatViewState extends State<ChatView> {
   final _input = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
-  final _drafts = <String?, TextEditingValue>{};
+  final _drafts = <Object, TextEditingValue>{};
   final _showJump = ValueNotifier(false);
   bool _follow = true;
   bool _scrollScheduled = false;
-  bool _sending = false;
-  String? _observedId;
+  late Object _observedId;
+  Timer? _historyTimer;
   late int _identityRevision;
 
   ChatController get chat => widget.chat;
@@ -54,7 +55,7 @@ class _ChatViewState extends State<ChatView> {
   @override
   void initState() {
     super.initState();
-    _observedId = chat.activeId;
+    _observedId = chat.draftKey;
     _identityRevision = chat.identityRevision;
     chat.addListener(_chatUpdated);
   }
@@ -71,6 +72,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    _historyTimer?.cancel();
     _backWindow?.cancel();
     chat.removeListener(_chatUpdated);
     _input.dispose();
@@ -82,7 +84,7 @@ class _ChatViewState extends State<ChatView> {
 
   void _resetDrafts() {
     _identityRevision = chat.identityRevision;
-    _observedId = chat.activeId;
+    _observedId = chat.draftKey;
     _input.clear();
     _drafts.clear();
     _follow = true;
@@ -92,11 +94,7 @@ class _ChatViewState extends State<ChatView> {
   void _chatUpdated() {
     if (chat.identityRevision != _identityRevision) {
       _resetDrafts();
-    } else if (_sending && _observedId == null && chat.activeId != null) {
-      // The app created a session for the message that was just sent. Anything
-      // typed while waiting for its ID still belongs to that same conversation.
-      _observedId = chat.activeId;
-    } else if (_observedId != chat.activeId) {
+    } else if (_observedId != chat.draftKey) {
       // Keep unsent drafts separate while the user browses history.
       if (_input.text.isNotEmpty) {
         _drafts[_observedId] = _input.value.copyWith(
@@ -105,7 +103,7 @@ class _ChatViewState extends State<ChatView> {
       } else {
         _drafts.remove(_observedId);
       }
-      _observedId = chat.activeId;
+      _observedId = chat.draftKey;
       _input.value = _drafts.remove(_observedId) ?? TextEditingValue.empty;
       _follow = true;
       _showJump.value = false;
@@ -151,29 +149,43 @@ class _ChatViewState extends State<ChatView> {
 
   Future<void> _send() async {
     final text = _input.text.trim();
-    if (_sending || text.isEmpty || chat.busy || chat.streaming) return;
+    if (text.isEmpty || chat.busy || chat.streaming) return;
     final target = chat;
     final identity = chat.identityRevision;
-    final session = chat.activeId;
-    final before = target.messages.length;
-    final original = _input.value;
-    _sending = true;
+    final original = _input.value.copyWith(composing: TextRange.empty);
     _input.clear();
     _goToLatest();
-    try {
-      await target.send(text);
+    await target.send(
+      text,
+      onUnsent: (key) {
+        if (!mounted || target != chat || identity != chat.identityRevision) {
+          return;
+        }
+        if (key == chat.draftKey) {
+          if (_input.text.isEmpty) _input.value = original;
+        } else {
+          _drafts.putIfAbsent(key, () => original);
+        }
+      },
+    );
+  }
+
+  void _drawerChanged(bool open) {
+    _historyTimer?.cancel();
+    if (!open) return;
+    _focus.unfocus();
+    if (chat.demo) return;
+    Future<void> update() async {
+      await chat.refreshSessions();
       if (mounted &&
-          target == chat &&
-          identity == chat.identityRevision &&
-          (session == chat.activeId || session == null) &&
-          chat.error != null &&
-          chat.messages.length == before &&
-          _input.text.isEmpty) {
-        _input.value = original.copyWith(composing: TextRange.empty);
+          _scaffold.currentState?.isDrawerOpen == true &&
+          chat.sessions.any((s) => chat.generating(s.id))) {
+        _historyTimer?.cancel();
+        _historyTimer = Timer(const Duration(seconds: 6), update);
       }
-    } finally {
-      _sending = false;
     }
+
+    unawaited(update());
   }
 
   void _choosePrompt(String prompt) {
@@ -253,12 +265,7 @@ class _ChatViewState extends State<ChatView> {
             return Scaffold(
               key: _scaffold,
               backgroundColor: colors.surface,
-              onDrawerChanged: (open) {
-                if (open) {
-                  _focus.unfocus();
-                  if (idle) unawaited(chat.refreshSessions());
-                }
-              },
+              onDrawerChanged: _drawerChanged,
               drawer: _HistoryDrawer(
                 chat: chat,
                 onOpenWeb: _openWeb,
@@ -320,7 +327,7 @@ class _ChatViewState extends State<ChatView> {
                   ),
                   IconButton(
                     tooltip: '新建对话',
-                    onPressed: idle ? _newChat : null,
+                    onPressed: _newChat,
                     icon: const Icon(Icons.edit_square, size: 21),
                   ),
                   const SizedBox(width: 4),

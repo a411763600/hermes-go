@@ -54,12 +54,20 @@ async function check() {
   assert.equal(loaded.model_provider,'custom');
   assert.equal(loaded.input_tokens,0);
   assert.equal(loaded.output_tokens,0);
+  const stats = await call('insights', {days:30});
+  assert.equal(stats.period_days, 30);
+  assert.equal(stats.daily_tokens.length, 30);
+  assert.equal(stats.total_tokens, stats.total_input_tokens + stats.total_output_tokens);
+  const dates = await call('insights', {start:'2024-02-28', end:'2024-03-01'});
+  assert.equal(dates.mode,'custom');
+  assert.equal(dates.period_days,3);
+  assert.equal((await call('skills')).total_invocations, 5);
   const path = Buffer.from(process.argv[3], 'base64').toString('utf8');
   const media = await call('media', {sessionId:session.id, path});
   const expected = fs.readFileSync('assets/hermes_go.png');
   assert.equal(media.length, expected.length);
   assert.ok(Buffer.concat(image).equals(expected), 'Image bytes changed');
-  console.log('WebUI integration passed: probe, list, models, new, update route, load, usage, media');
+  console.log('WebUI integration passed: probe, list, models, new, update route, load, usage, insights, skills, media');
 }
 check().catch(e => {
   console.error(e.message);
