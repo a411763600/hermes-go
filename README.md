@@ -8,9 +8,11 @@
 
 回复生成时可从侧栏切换会话或新建对话，切回后同步进度。侧栏的 **使用统计** 可查看费用、Token 趋势、模型排行和活跃时段。
 
-## 试用 V0.1.5
+点击问题下方的步骤栏可以查看工具执行记录。命令、文件路径和结果取决于 WebUI 实际返回的数据，详见[执行记录](docs/android-preview.md#执行记录)。
 
-1. 从 [GitHub Releases](https://github.com/a411763600/hermes-go/releases/tag/v0.1.5-preview.1) 下载本项目的 Android 预览版 APK。需使用能访问私有仓库的账号。支持 Android 8.0 及以上，建议使用更新的 Android System WebView。
+## 试用 V0.1.6
+
+1. 从 [GitHub Releases](https://github.com/a411763600/hermes-go/releases/tag/v0.1.6-preview.1) 下载本项目的 Android 预览版 APK。需使用能访问私有仓库的账号。支持 Android 8.0 及以上，建议使用更新的 Android System WebView。
 2. 打开后可以点 **先试试本地演示**。演示仅使用预置文本，不会请求模型。关闭演示后清空示例会话。
 3. 真实连接请填写手机浏览器可以直接打开的可信 WebUI 首页，例如 `https://hermes.example.com/` 或带路径前缀的地址。省略协议默认使用 HTTPS。不要填写模型 API、Agent Gateway、管理员 Dashboard、带口令或令牌的链接。
 4. 首次连接[自签名 HTTPS](docs/android-preview.md#自签名-https) 时，逐组比对 App 与服务器管理端显示的完整 SHA-256 指纹。完全一致后点 **信任此证书并继续**，无需输入指纹。也可导入管理端提供的公开证书。以后 App 会自动核验同一主机和端口上的证书，换证时会暂停连接，要求重新核对。
