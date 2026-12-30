@@ -171,7 +171,15 @@
       }
     }
     const messages = [];
+    let turn;
     for (const row of rows) {
+      if (turn && row?.role === "assistant" && Array.isArray(row.tool_calls)) {
+        for (const call of row.tool_calls.slice(0,80)) if (call?.function?.name) (turn.steps ??= []).push({id:call.id,name:call.function.name,args:call.function.arguments});
+      }
+      if (row?.role === "tool" && row.tool_call_id) {
+        const step = turn?.steps?.find(s=>s.id===row.tool_call_id);
+        if(step) Object.assign(step,{done:true,is_error:row.is_error,output:messageText(row).slice(0,3000)});
+      }
       if (!['user', 'assistant'].includes(row?.role)
           || row._source === 'delegation_wakeup' || row.recovery_control) continue;
       if (typeof _messageIsRenderable === 'function' && !_messageIsRenderable(row)) continue;
@@ -180,6 +188,7 @@
         ...(row._media_snapshots && typeof row._media_snapshots === 'object'
           ? {snapshots:row._media_snapshots} : {})});
       else if (row.attachments?.length) messages.push({role: row.role, text: '［附件，请在 WebUI 查看］'});
+      if(row.role === 'user') turn = messages.at(-1)?.role === 'user' ? messages.at(-1) : null;
     }
     return messages;
   }
@@ -253,11 +262,16 @@
       // If an older relay emits unnumbered tokens, a reconnect must settle
       // from the server transcript rather than replaying an unknown prefix.
       if (!id || watch.cursor !== id) watch.unnumbered = true;
+      watch.thinking=false;
       notify(watch, 'delta', payload.text);
     } else if (type === 'approval' || type === 'clarify') {
       notify(watch, 'status', type === 'approval' ? '请在 WebUI 确认操作' : '请在 WebUI 回答追问');
-    } else if (type === 'tool') {
-      notify(watch, 'status', '正在使用工具…');
+    } else if (type === 'reasoning') {
+      if (!watch.thinking) notify(watch,'status','正在思考…');
+      watch.thinking = true;
+    } else if (type === 'tool' || type === 'tool_complete' || type === 'reasoning_summary') {
+      watch.thinking = false;
+      notify(watch,'activity',JSON.stringify({name:payload.name,args:payload.args,preview:payload.preview,duration:payload.duration,is_error:payload.is_error,id:payload.tool_call_id,done:type!=='tool',summary:type==='reasoning_summary'?payload.text:null}));
     } else if (type === 'apperror' || type === 'error') {
       notify(watch, 'error', '本次回复发生错误，请打开 WebUI 查看详情。');
     } else if (type === 'done' || type === 'cancel' || type === 'stream_end') {
@@ -274,7 +288,7 @@
     let timeout;
     const armTimeout = () => {
       clearTimeout(timeout);
-      timeout = setTimeout(watch.abort, 35000);
+      timeout = setTimeout(watch.abort, 90000);
     };
     armTimeout();
     try {

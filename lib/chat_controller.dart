@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
 import 'model_catalog.dart';
+
+part 'activity.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -51,6 +54,22 @@ class ChatController extends ChangeNotifier {
   final _random = Random.secure();
   final Map<String, List<ChatMessage>> _samples = {};
   List<ChatMessage> messages = [];
+  final traces = Expando<TurnTrace>();
+  final _recent = <String, TurnTrace>{};
+  TurnTrace? currentTrace;
+  String? _prefix;
+  String _replay = '';
+  void _bind(TurnTrace trace) {
+    final index = messages.lastIndexWhere((m) => m.role == 'user');
+    if (index < 0) return;
+    traces[messages[index]] = trace;
+    currentTrace = trace;
+    _prefix = index < messages.length - 1 && messages.last.role == 'assistant'
+        ? messages.last.text
+        : null;
+    _replay = '';
+  }
+
   List<ChatSession> sessions = [];
   String? activeId;
   String title = '新对话';
@@ -147,6 +166,7 @@ class ChatController extends ChangeNotifier {
   void _leaveStream() {
     _stopCheck?.cancel();
     final previous = _stream;
+    currentTrace = null;
     _stream = null;
     _stopping = null;
     if (previous != null && !demo) {
@@ -190,6 +210,7 @@ class ChatController extends ChangeNotifier {
     suspend();
     sessions = [];
     _running.clear();
+    _recent.clear();
     _backgroundFailures.clear();
     _pendingPosts.clear();
     _draftKeys.clear();
@@ -427,6 +448,29 @@ class ChatController extends ChangeNotifier {
     _sessionModel = ModelChoice.fromSession(data);
     usage = SessionUsage.fromSession(data);
     messages = loaded;
+    final lastUser = loaded.lastIndexWhere((m) => m.role == 'user');
+    for (var i = 0; i < loaded.length; i++) {
+      if (loaded[i].role != 'user') continue;
+      final history = TurnTrace();
+      final steps = data['messages'][i]['steps'];
+      if (steps is List) {
+        for (final step in steps.whereType<Json>()) {
+          history.add(step, historical: true);
+        }
+      }
+      if (i == lastUser && data['streamId'] == null) {
+        final recent = _recent[id];
+        if (recent != null &&
+            recent.question == loaded[i].text &&
+            recent.ordinal == i) {
+          recent.finish();
+          recent.merge(history);
+          traces[loaded[i]] = recent;
+          continue;
+        }
+      }
+      if (history.steps.isNotEmpty) traces[loaded[i]] = history;
+    }
     title = data['title'];
     _readOnly = data['readOnly'] == true;
     _uncertain = false;
@@ -451,6 +495,20 @@ class ChatController extends ChangeNotifier {
 
   Future<void> _watch(String stream, int ticket) async {
     _stream = stream;
+    final i = messages.lastIndexWhere((m) => m.role == 'user');
+    if (i >= 0) {
+      final previous = _recent.remove(activeId);
+      final trace = TurnTrace()
+        ..question = messages[i].text
+        ..ordinal = i
+        ..stream = stream
+        ..started = previous?.stream == stream
+            ? previous?.started
+            : DateTime.now();
+      _recent[activeId!] = trace;
+      if (_recent.length > 24) _recent.remove(_recent.keys.first);
+      _bind(trace);
+    }
     _running.add(activeId!);
     status = '正在生成…';
     _emit();
@@ -578,8 +636,30 @@ class ChatController extends ChangeNotifier {
     if (_disposed || _stream == null || event['streamId'] != _stream) return;
     final text = event['text'] as String? ?? '';
     switch (event['event']) {
+      case 'activity':
+        try {
+          final item = jsonDecode(text);
+          if (item is Json) currentTrace?.add(item);
+        } on FormatException {
+          return;
+        }
+        final step = currentTrace?.steps.where((s) => !s.done).lastOrNull;
+        status = step == null ? null : '正在${step.label}…';
       case 'delta':
         status = null;
+        if (_prefix != null) {
+          _replay += text;
+          final prefix = _prefix!;
+          if (prefix.startsWith(_replay) && prefix != _replay) return;
+          messages.last = ChatMessage(
+            'assistant',
+            _replay.startsWith(prefix) ? _replay : prefix + _replay,
+          );
+          _prefix = null;
+          _replay = '';
+          _emit();
+          return;
+        }
         if (messages.isNotEmpty && messages.last.role == 'assistant') {
           messages.last = ChatMessage('assistant', messages.last.text + text);
         } else {
@@ -589,6 +669,8 @@ class ChatController extends ChangeNotifier {
         status = text;
       case 'done':
       case 'error':
+        currentTrace?.finish();
+        currentTrace = null;
         final failed = event['event'] == 'error';
         final id = event['sessionId'] as String? ?? activeId;
         _running.remove(activeId);

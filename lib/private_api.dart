@@ -82,8 +82,36 @@ List<Json> _transcript(Json session) {
   final messages = <Json>[];
   final pending = _text(session['pending_user_message'])?.trim();
   var present = false;
+  Json? turn;
   for (final row in rows.whereType<Json>()) {
     final role = row['role'];
+    if (turn != null && role == 'assistant' && row['tool_calls'] is List) {
+      for (final call in (row['tool_calls'] as List).whereType<Json>().take(
+        80,
+      )) {
+        final fn = call['function'];
+        if (fn is Json && fn['name'] is String) {
+          ((turn['steps'] ??= <Json>[]) as List).add({
+            'id': call['id'],
+            'name': fn['name'],
+            'args': fn['arguments'],
+          });
+        }
+      }
+    }
+    if (role == 'tool' &&
+        row['tool_call_id'] != null &&
+        turn?['steps'] is List) {
+      for (final s in turn!['steps'] as List) {
+        if (s['id'] == row['tool_call_id']) {
+          s['done'] = true;
+          s['is_error'] = row['is_error'];
+          s['output'] = String.fromCharCodes(
+            _messageText(row).runes.take(3000),
+          );
+        }
+      }
+    }
     if ((role != 'user' && role != 'assistant') ||
         row['_source'] == 'delegation_wakeup' ||
         row['recovery_control'] == true) {
@@ -109,6 +137,7 @@ List<Json> _transcript(Json session) {
       'text': text,
       if (row['_media_snapshots'] is Json) 'snapshots': row['_media_snapshots'],
     });
+    if (role == 'user') turn = messages.last;
   }
   if (pending != null &&
       _text(session['active_stream_id']) != null &&
@@ -383,6 +412,7 @@ class PrivateApi implements HermesApi {
     }
     switch (event) {
       case 'token':
+        watch.thinking = false;
         final chunk = payload['text'];
         if (chunk is! String || chunk.isEmpty) return;
         watch.pending.write(chunk);
@@ -394,8 +424,28 @@ class PrivateApi implements HermesApi {
         _emit(watch, 'status', '请在 WebUI 确认操作');
       case 'clarify':
         _emit(watch, 'status', '请在 WebUI 回答追问');
+      case 'reasoning':
+        if (!watch.thinking) _emit(watch, 'status', '正在思考…');
+        watch.thinking = true;
       case 'tool':
-        _emit(watch, 'status', '正在使用工具…');
+      case 'tool_complete':
+      case 'reasoning_summary':
+        watch.thinking = false;
+        _emit(
+          watch,
+          'activity',
+          jsonEncode({
+            'name': payload['name'],
+            'args': payload['args'],
+            'preview': payload['preview'],
+            'id': payload['tool_call_id'],
+            'duration': payload['duration'],
+            'is_error': payload['is_error'],
+            'done': event != 'tool',
+            if (event == 'reasoning_summary') 'summary': payload['text'],
+          }),
+        );
+
       case 'apperror':
       case 'error':
         _emit(watch, 'error', '本次回复发生错误，请在 WebUI 查看详情。');
@@ -426,7 +476,7 @@ class PrivateApi implements HermesApi {
     }
     final lines = StreamIterator(
       response
-          .timeout(const Duration(seconds: 35))
+          .timeout(const Duration(seconds: 90))
           .transform(utf8.decoder)
           .transform(const LineSplitter()),
     );
@@ -497,4 +547,5 @@ class _Watch {
   StreamIterator<String>? lines;
   int seq = 0;
   bool unnumbered = false;
+  bool thinking = false;
 }

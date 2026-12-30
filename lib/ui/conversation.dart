@@ -278,19 +278,9 @@ class _Turn extends StatelessWidget {
                 ),
               ),
             ),
-          if (streaming)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(1, 10, 0, 8),
-              child: SizedBox.square(
-                dimension: 14,
-                child: CircularProgressIndicator(
-                  semanticsLabel: '正在生成',
-                  color: colors.primary,
-                  strokeWidth: 2,
-                ),
-              ),
-            )
-          else if (text.isNotEmpty)
+          if (streaming && chat.demo)
+            const LinearProgressIndicator(minHeight: 2)
+          else if (!streaming && text.isNotEmpty)
             IconButton(
               tooltip: '复制回复',
               onPressed: () => _copy(context, text),
@@ -446,6 +436,166 @@ class _ErrorNotice extends StatelessWidget {
             onPressed: onDismiss,
             icon: const Icon(Icons.close_rounded, size: 20),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Timeline extends StatefulWidget {
+  const _Timeline({
+    super.key,
+    required this.trace,
+    required this.live,
+    required this.status,
+  });
+  final TurnTrace trace;
+  final bool live;
+  final String? status;
+  @override
+  State<_Timeline> createState() => _TimelineState();
+}
+
+class _TimelineState extends State<_Timeline> {
+  Timer? tick;
+  bool open = false;
+  @override
+  void initState() {
+    super.initState();
+    if (widget.live) {
+      tick = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    }
+  }
+
+  @override
+  void didUpdateWidget(_Timeline old) {
+    super.didUpdateWidget(old);
+    if (!widget.live && old.live) {
+      open = false;
+      tick?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.trace;
+    final c = Theme.of(context).colorScheme;
+    final active = t.steps.where((s) => !s.done).lastOrNull;
+    final elapsed = t.started == null
+        ? ''
+        : ' · ${(t.ended ?? DateTime.now()).difference(t.started!).inSeconds}s';
+    final title = widget.live
+        ? (widget.status ??
+              (active != null
+                  ? '正在${active.label}'
+                  : t.steps.isEmpty
+                  ? '正在生成…'
+                  : '正在整理回复…'))
+        : '执行记录';
+    final count = t.steps.isEmpty ? '' : ' · ${t.steps.length} 步';
+    final bad = t.steps.any((s) => s.failed);
+    return Card.filled(
+      margin: const EdgeInsets.only(bottom: 12),
+      color: c.surfaceContainerLow,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          InkWell(
+            onTap: t.steps.isEmpty ? null : () => setState(() => open = !open),
+            child: Padding(
+              padding: const EdgeInsets.all(13),
+              child: Row(
+                children: [
+                  Icon(
+                    bad ? Icons.error_outline : Icons.account_tree_outlined,
+                    size: 18,
+                    color: bad ? c.error : c.primary,
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      '$title$count$elapsed',
+                      style: TextStyle(
+                        color: c.primary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (t.steps.isNotEmpty)
+                    Icon(
+                      open ? Icons.expand_less : Icons.expand_more,
+                      size: 20,
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (widget.live) const LinearProgressIndicator(minHeight: 2),
+          if (open)
+            for (final s in t.steps)
+              ExpansionTile(
+                key: ObjectKey(s),
+                dense: true,
+                leading: Icon(
+                  s.failed
+                      ? Icons.error_outline
+                      : s.done
+                      ? Icons.check_circle_outline
+                      : widget.live
+                      ? Icons.timelapse
+                      : Icons.remove_circle_outline,
+                  color: s.failed ? c.error : c.primary,
+                  size: 19,
+                ),
+                title: Text(s.label),
+                subtitle: Text(
+                  [
+                    if (s.label != s.name) s.name,
+                    if (s.failed)
+                      '失败'
+                    else if (s.done)
+                      '已结束'
+                    else if (widget.live)
+                      '执行中'
+                    else
+                      '结果未知',
+                    if (s.seconds != null) '${s.seconds!.toStringAsFixed(1)}s',
+                  ].join(' · '),
+                ),
+                children: [
+                  for (final entry in {'详情': s.args, '输出': s.output}.entries)
+                    if (entry.value.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 16, bottom: 10),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: SelectableText(
+                                entry.value,
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '复制${entry.key}',
+                              onPressed: () => _copy(context, entry.value),
+                              icon: const Icon(Icons.copy, size: 17),
+                            ),
+                          ],
+                        ),
+                      ),
+                ],
+              ),
         ],
       ),
     );

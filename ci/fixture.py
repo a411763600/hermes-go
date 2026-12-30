@@ -211,6 +211,9 @@ class Handler(BaseHTTPRequestHandler):
                     if self.server.counts["sends"]:
                         messages.append({"role": "user", "content": "hello"})
                     if self.server.finished:
+                        messages.extend([{"role":"assistant","content":"","tool_calls":[
+                            {"id":"shell1","function":{"name":"terminal","arguments":json.dumps({"command":"pwd"})}}]},
+                            {"role":"tool","tool_call_id":"shell1","content":"/workspace/demo"}])
                         messages.append({"role": "assistant", "content": "".join(TOKENS),
                                          "_media_snapshots": {MEDIA_PATH: SNAP}})
                     running = self.server.counts["sends"] and not self.server.finished
@@ -276,7 +279,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
-        frames = [("token", {"text": token}) for token in TOKENS]
+        frames = []
+        for name, args in [('skill_view', {'name':'coding-agent'}), ('read_file', {'path':'README.md'}), ('terminal',{'command':'pwd'})]:
+            frames.append(('tool', dict(name=name,args=args)))
+            frames.append(('tool_complete',dict(name=name,args=args,duration=0.12,is_error=False)))
+        frames.extend(("token", {"text": token}) for token in TOKENS)
         frames.append(("done", {"session": SESSION}))
         try:
             for seq, (event, payload) in enumerate(frames, 1):
@@ -287,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(frame.encode())
                 self.wfile.flush()
                 if event != "done":
-                    time.sleep(0.12)
+                    time.sleep(16 if event=="tool" and payload["name"]=="terminal" and not self.server.server_port==8788 else 0.12)
         except (BrokenPipeError, ConnectionResetError):
             pass
 

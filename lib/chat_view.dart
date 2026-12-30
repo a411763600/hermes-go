@@ -420,13 +420,30 @@ class _ChatViewState extends State<ChatView> {
                 itemCount: messages.length,
                 itemBuilder: (context, i) {
                   final message = messages[i];
-                  return _Turn(
+                  final trace = chat.traces[message];
+                  final turn = _Turn(
                     chat: chat,
                     snapshots: message.snapshots,
                     text: message.text,
                     user: message.role == 'user',
                     streaming:
                         i == messages.length - 1 && chat.awaitingReplySnapshot,
+                  );
+                  if (trace == null ||
+                      (trace.steps.isEmpty && chat.currentTrace != trace)) {
+                    return turn;
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      turn,
+                      _Timeline(
+                        key: ObjectKey(trace),
+                        trace: trace,
+                        live: chat.currentTrace == trace,
+                        status: chat.status,
+                      ),
+                    ],
                   );
                 },
               ),

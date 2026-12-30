@@ -79,6 +79,61 @@ void main() {
     chat = ChatController(api, '测试站点');
   });
 
+  test('live tools match completions and merge persisted output', () async {
+    api.handlers['load'] = (_) => _snapshot(
+      'a',
+      messages: [
+        {
+          ..._user,
+          'steps': [
+            {
+              'name': 'terminal',
+              'args': '{"command":"pwd"}',
+              'output': '/work',
+              'done': true,
+            },
+          ],
+        },
+        _reply,
+      ],
+    );
+    await chat.send('你好');
+    api.event('activity', text: '{"name":"terminal","args":{"command":"pwd"}}');
+    final t = chat.currentTrace!;
+    expect(t.steps.single.done, false);
+    api.event(
+      'activity',
+      text: '{"name":"terminal","done":true,"duration":1.2}',
+    );
+    api.event('done');
+    await _settled();
+    expect(chat.traces[chat.messages.first]!.steps.single.output, '/work');
+    expect(t.steps.single.seconds, 1.2);
+    expect(t.ended, isNotNull);
+  });
+  test('sensitive commands and output are hidden', () {
+    final s = ToolStep({
+      'name': 'terminal',
+      'args': {'command': 'echo password=example'},
+      'output': 'Authorization: Bearer example',
+    });
+    expect(s.args, isNot(contains('example')));
+    expect(s.output, isNot(contains('example')));
+  });
+  test('resuming a partially stored answer skips replayed prefix', () async {
+    api.handlers['load'] = (_) => _snapshot(
+      'a',
+      stream: 'turn-1',
+      messages: [
+        _user,
+        {'role': 'assistant', 'text': 'abc'},
+      ],
+    );
+    await chat.selectSession('a');
+    api.event('delta', text: 'a');
+    api.event('delta', text: 'bcd');
+    expect(chat.messages.last.text, 'abcd');
+  });
   tearDown(() async {
     chat.dispose();
     await api._events.close();

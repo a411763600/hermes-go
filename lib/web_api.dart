@@ -254,7 +254,13 @@ class WebApi implements HermesApi {
         watch == null ||
         frame['watchId'] != watch.id ||
         frame['streamId'] != watch.stream ||
-        !const {'delta', 'done', 'error', 'status'}.contains(event) ||
+        !const {
+          'delta',
+          'activity',
+          'done',
+          'error',
+          'status',
+        }.contains(event) ||
         frame['text'] is! String ||
         (frame['sessionId'] != null && frame['sessionId'] is! String)) {
       return;

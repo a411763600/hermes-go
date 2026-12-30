@@ -119,7 +119,16 @@ def chat(server, prefix=''):
     print('After sending', server.stats())
     if server.stats()['sends'] == 0:
         tap(find('发送', timeout=12))
+    if not prefix:
+        tap(find('3 步', timeout=25))
+        find('读取文件')
+        capture('live-tools')
     find('Hermes bridge OK')
+    tap(find('执行记录'))
+    tap(find('执行命令'))
+    find('/workspace/demo')
+    capture(prefix+'tools')
+    tap(find('执行记录'))
     find('累计 1,500 Token')
     preview = find('全屏查看图片', timeout=50)
     time.sleep(1)
