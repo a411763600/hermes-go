@@ -68,6 +68,7 @@ class Fixture(ThreadingHTTPServer):
     def __init__(self, port, *, secure=False):
         self.secure = secure
         self.created = self.finished = False
+        self.voices = 0
         self.model = "standard"
         self.provider = "custom:fixture"
         self.counts = dict(sends=0, loads=0, watches=0, opened=0, logins=0, writes=0, auth_checks=0, images=0, snapshots=0)
@@ -153,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
                                "oidc_enabled": False, "passkeys_enabled": False})
         if not self.demo():
             return self.reply({"error": "Fixture cookie missing"}, 401)
+        if url.path == "/api/transcribe/capability":
+            return self.reply({"ok":True, "available":True, "provider":"local"})
         if url.path == "/api/skills/usage":
             return self.reply(dict(total_invocations=12, unique_skills_used=1,
                                    usage={"research": dict(use_count=10, view_count=2, patch_count=0)}))
@@ -209,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.counts["loads"] += 1
                     messages = []
                     if self.server.counts["sends"]:
-                        messages.append({"role": "user", "content": "hello"})
+                        messages.append({"role": "user", "content": "检查 Login 方法"})
                     if self.server.finished:
                         messages.extend([{"role":"assistant","content":"","tool_calls":[
                             {"id":"shell1","function":{"name":"terminal","arguments":json.dumps({"command":"pwd"})}}]},
@@ -227,6 +230,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if self.path == "/api/transcribe":
+                if not self.demo() or (self.server.secure and self.headers.get("X-Hermes-CSRF-Token") != self.server.csrf):
+                    return self.reply({"error":"Unauthenticated"},403)
+                if not 0 < length < 1001000 or "multipart/form-data" not in self.headers.get("Content-Type",""):
+                    raise ValueError
+                payload = self.rfile.read(length)
+                if not all(part in payload for part in [b'name="file"', b'voice.m4a', b'ftyp', b'mdat', b'moov']):
+                    raise ValueError
+                self.server.voices += 1
+                print("Verified authenticated M4A upload", length, flush=True)
+                if not self.server.secure and self.server.voices == 1:
+                    return self.reply({"error":"Retry fixture"},503)
+                return self.reply({"ok":True,"transcript":"检查 Login 方法"})
             if not 0 < length <= 4096:
                 raise ValueError
             request = json.loads(self.rfile.read(length))
@@ -259,7 +275,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"session": dict(SESSION, model=self.server.model, model_provider=self.server.provider)})
         if (self.path == "/api/chat/start" and self.server.created
                 and request.get("session_id") == SESSION["session_id"]
-                and request.get("message") == "hello"):
+                and request.get("message") == "检查 Login 方法"):
             if self.server.secure and not self.headers.get("Idempotency-Key"):
                 return self.reply({"error": "Missing send key"}, 400)
             if self.server.secure and (request.get("model") != self.server.model or

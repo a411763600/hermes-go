@@ -110,11 +110,38 @@ def launch():
 def chat(server, prefix=''):
     find('今天想做点什么')
     capture(prefix + 'empty')
-    enter('hello')
+    def record():
+        w, _ = size()
+        _, top, _, bottom = bounds(find('editor', edit=True))
+        adb('shell','input','tap',int(w*.765),(top+bottom)//2)
+        _, top, _, bottom = bounds(find('正在录音',timeout=20))
+        return w, (top+bottom)//2
+    if not prefix:
+        w, y = record()
+        adb('shell','input','tap',int(w*.11),y)
+        find('今天想做点什么')
+        assert server.voices == 0
+    w, y = record()
+    time.sleep(2)
+    capture(prefix+'voice')
+    if prefix:
+        tap(find('识别后自动发送'))
+        time.sleep(1)
+    adb('shell','input','tap',int(w*.89),y)
+    if not prefix:
+        tap(find('重试识别'))
+        find('检查 Login 方法')
+        hide_keyboard()
+        capture('voice-text')
+        assert server.voices == 2 and server.stats()['sends'] == 0
+    else:
+        find('Hermes bridge OK')
+        assert server.voices == 1 and server.stats()['sends'] == 1
     # Use the trailing, filled send control on the same row as the composer.
     _, top, _, bottom = bounds(find('editor', edit=True))
     width, _ = size()
-    adb('shell', 'input', 'tap', int(width * .899), (top + bottom)//2)
+    if not prefix:
+        adb('shell', 'input', 'tap', int(width * .899), (top + bottom)//2)
     time.sleep(3)
     print('After sending', server.stats())
     if server.stats()['sends'] == 0:
@@ -316,6 +343,7 @@ if __name__ == '__main__':
     time.sleep(8)
     capture('installed')
     adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+    adb('shell', 'pm', 'grant', APP, 'android.permission.RECORD_AUDIO')
     with serving(8787) as plain, serving(8788, secure=True) as secure:
         results = {'webview': webview(plain), 'pinned': private_chat(secure)}
         Path('results', 'counts.json').write_text(json.dumps(results, indent=2))
