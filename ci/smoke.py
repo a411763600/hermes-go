@@ -114,6 +114,18 @@ def chat(server, prefix=''):
         w, _ = size()
         _, top, _, bottom = bounds(find('editor', edit=True))
         adb('shell','input','tap',int(w*.765),(top+bottom)//2)
+        if prefix:
+            for _ in range(6):
+                visible()
+                tree = ET.fromstring(adb('exec-out','cat','/sdcard/go.xml'))
+                grant = next((n.attrib for n in tree.iter('node') if
+                    n.get('resource-id','').endswith(':id/permission_allow_foreground_only_button')
+                    and 'permissioncontroller' in n.get('package','')), None)
+                if grant:
+                    capture('permission')
+                    tap(grant)
+                    break
+                time.sleep(.5)
         _, top, _, bottom = bounds(find('正在录音',timeout=20))
         return w, (top+bottom)//2
     if not prefix:
