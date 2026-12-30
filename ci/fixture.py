@@ -294,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(frame.encode())
                 self.wfile.flush()
                 if event != "done":
-                    time.sleep(16 if event=="tool" and payload["name"]=="terminal" and not self.server.server_port==8788 else 0.12)
+                    time.sleep(16 if event=="tool" and payload["name"]=="terminal" and not self.server.secure else 0.12)
         except (BrokenPipeError, ConnectionResetError):
             pass
 

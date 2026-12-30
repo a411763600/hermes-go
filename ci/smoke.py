@@ -119,16 +119,24 @@ def chat(server, prefix=''):
     print('After sending', server.stats())
     if server.stats()['sends'] == 0:
         tap(find('发送', timeout=12))
+    hide_keyboard()
     if not prefix:
         tap(find('3 步', timeout=25))
         find('读取文件')
         capture('live-tools')
     find('Hermes bridge OK')
-    tap(find('执行记录'))
-    tap(find('执行命令'))
-    find('/workspace/demo')
+    def timeline_header():
+        try:
+            return find('执行记录', timeout=5)
+        except AssertionError:
+            w, h = size()
+            adb('shell','input','swipe',w//2,h//3,w//2,h*4//5,400)
+            return find('执行记录')
+    tap(timeline_header())
+    tap(find('执行命令', scroll=True))
+    find('/workspace/demo', scroll=True)
     capture(prefix+'tools')
-    tap(find('执行记录'))
+    tap(timeline_header())
     find('累计 1,500 Token')
     preview = find('全屏查看图片', timeout=50)
     time.sleep(1)
