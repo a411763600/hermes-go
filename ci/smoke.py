@@ -110,56 +110,56 @@ def launch():
 def chat(server, prefix=''):
     find('今天想做点什么')
     capture(prefix + 'empty')
-    def record():
-        w, _ = size()
-        _, top, _, bottom = bounds(find('editor', edit=True))
-        adb('shell','input','tap',int(w*.765),(top+bottom)//2)
-        if prefix:
-            for _ in range(6):
-                visible()
-                tree = ET.fromstring(adb('exec-out','cat','/sdcard/go.xml'))
-                grant = next((n.attrib for n in tree.iter('node') if
-                    n.get('resource-id','').endswith(':id/permission_allow_foreground_only_button')
-                    and 'permissioncontroller' in n.get('package','')), None)
-                if grant:
-                    capture('permission')
-                    tap(grant)
-                    break
-                time.sleep(.5)
-        _, top, _, bottom = bounds(find('正在录音',timeout=20))
-        return w, (top+bottom)//2
+    w, h = size()
+    field = find('editor', edit=True)
+    _, top, _, bottom = bounds(field)
+    x, y = w//2, (top+bottom)//2
     if not prefix:
-        w, y = record()
-        adb('shell','input','tap',int(w*.11),y)
-        find('今天想做点什么')
-        assert server.voices == 0
-    w, y = record()
-    time.sleep(2)
-    capture(prefix+'voice')
-    if prefix:
-        tap(find('识别后自动发送'))
+        adb('shell','input','tap',int(w*.93),y)
+        find('相册')
+        find('附件')
+        find('拍照')
+        capture('plus')
+        adb('shell','input','keyevent','KEYCODE_BACK')
         time.sleep(1)
-    adb('shell','input','tap',int(w*.89),y)
-    if not prefix:
+        adb('shell','input','swipe',x,y,x,y-h//4,2200)
+        time.sleep(1)
+        assert server.voices == 0
+        adb('shell','input','tap',int(w*.07),y)
+        find('按住 说话')
+        capture('raw-mode')
+    else:
+        tap(field)
+        time.sleep(2)
+        capture('typing')
+        hide_keyboard()
+        time.sleep(1)
+        _, top, _, bottom = bounds(find('editor',edit=True))
+        y=(top+bottom)//2
+    hold = subprocess.Popen(['adb','shell','input','swipe',str(x),str(y),str(x),str(y),'6000'])
+    time.sleep(3)
+    capture(prefix+'voice')
+    assert hold.wait(timeout=12)==0
+    if prefix:
         tap(find('重试识别'))
         find('检查 Login 方法')
         hide_keyboard()
         capture('voice-text')
         assert server.voices == 2 and server.stats()['sends'] == 0
+        tap(find('发送'))
     else:
-        find('Hermes bridge OK')
+        find('3 步')
         assert server.voices == 1 and server.stats()['sends'] == 1
-    # Use the trailing, filled send control on the same row as the composer.
-    _, top, _, bottom = bounds(find('editor', edit=True))
-    width, _ = size()
-    if not prefix:
-        adb('shell', 'input', 'tap', int(width * .899), (top + bottom)//2)
     time.sleep(3)
     print('After sending', server.stats())
     if server.stats()['sends'] == 0:
         tap(find('发送', timeout=12))
     hide_keyboard()
     if not prefix:
+        tap(find('播放语音'))
+        time.sleep(1)
+        assert server.replays == 1
+        capture('playing')
         tap(find('3 步', timeout=25))
         find('读取文件')
         capture('live-tools')
@@ -265,6 +265,7 @@ def review_certificate(server, *, changed=False):
 def private_chat(server):
     # Start the second case independently without carrying over the HTTP cookie.
     adb('shell', 'pm', 'clear', APP)
+    adb('shell','pm','grant',APP,'android.permission.RECORD_AUDIO')
     adb('shell', 'wm', 'size', '720x1280')
     adb('shell', 'wm', 'density', 320)
     launch()

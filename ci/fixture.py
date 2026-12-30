@@ -69,6 +69,9 @@ class Fixture(ThreadingHTTPServer):
         self.secure = secure
         self.created = self.finished = False
         self.voices = 0
+        self.voice_name = ''
+        self.clip = None
+        self.replays = 0
         self.model = "standard"
         self.provider = "custom:fixture"
         self.counts = dict(sends=0, loads=0, watches=0, opened=0, logins=0, writes=0, auth_checks=0, images=0, snapshots=0)
@@ -154,6 +157,15 @@ class Handler(BaseHTTPRequestHandler):
                                "oidc_enabled": False, "passkeys_enabled": False})
         if not self.demo():
             return self.reply({"error": "Fixture cookie missing"}, 401)
+        if (url.path == "/api/file/raw" and self.server.clip and
+                query.get("session_id") == [SESSION["session_id"]] and query.get("path") == [self.server.voice_name]):
+            self.server.replays += 1
+            self.send_response(200)
+            self.send_header("Content-Type","audio/mp4")
+            self.send_header("Content-Length", str(len(self.server.clip)))
+            self.end_headers()
+            self.wfile.write(self.server.clip)
+            return
         if url.path == "/api/transcribe/capability":
             return self.reply({"ok":True, "available":True, "provider":"local"})
         if url.path == "/api/skills/usage":
@@ -212,7 +224,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.counts["loads"] += 1
                     messages = []
                     if self.server.counts["sends"]:
-                        messages.append({"role": "user", "content": "检查 Login 方法"})
+                        messages.append({"role": "user", "content": "检查 Login 方法", "attachments":[self.server.voice_name] if self.server.voice_name else []})
                     if self.server.finished:
                         messages.extend([{"role":"assistant","content":"","tool_calls":[
                             {"id":"shell1","function":{"name":"terminal","arguments":json.dumps({"command":"pwd"})}}]},
@@ -230,6 +242,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if self.path == "/api/upload":
+                import re
+                if not self.demo() or not 0 < length < 2001000:
+                    raise ValueError
+                payload = self.rfile.read(length)
+                match = re.search(rb'filename="(go-voice-\d+-\d+\.m4a)"',payload)
+                if not match or b'name="session_id"\r\n\r\npreview' not in payload:
+                    raise ValueError
+                self.server.voice_name = match[1].decode()
+                self.server.clip = payload[match.end():].split(b'\r\n\r\n',1)[1].rsplit(b'\r\n--',1)[0]
+                if b'ftyp' not in self.server.clip:
+                    raise ValueError
+                return self.reply(dict(filename=self.server.voice_name,path='/fixture/'+self.server.voice_name,
+                                       mime='audio/mp4',size=len(self.server.clip),is_image=False))
             if self.path == "/api/transcribe":
                 if not self.demo() or (self.server.secure and self.headers.get("X-Hermes-CSRF-Token") != self.server.csrf):
                     return self.reply({"error":"Unauthenticated"},403)
@@ -240,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 self.server.voices += 1
                 print("Verified authenticated M4A upload", length, flush=True)
-                if not self.server.secure and self.server.voices == 1:
+                if self.server.secure and self.server.voices == 1:
                     return self.reply({"error":"Retry fixture"},503)
                 return self.reply({"ok":True,"transcript":"检查 Login 方法"})
             if not 0 < length <= 4096:
@@ -276,6 +302,8 @@ class Handler(BaseHTTPRequestHandler):
         if (self.path == "/api/chat/start" and self.server.created
                 and request.get("session_id") == SESSION["session_id"]
                 and request.get("message") == "检查 Login 方法"):
+            if not self.server.secure and (not self.server.voice_name or request.get("attachments",[{}])[0].get("name") != self.server.voice_name):
+                return self.reply({"error":"Expected voice attachment"},400)
             if self.server.secure and not self.headers.get("Idempotency-Key"):
                 return self.reply({"error": "Missing send key"}, 400)
             if self.server.secure and (request.get("model") != self.server.model or
