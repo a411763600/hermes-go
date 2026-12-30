@@ -119,6 +119,9 @@ class ChatController extends ChangeNotifier {
       _pendingPosts.containsKey(id) ||
       (activeId == id && streaming);
 
+  Future<Json> voiceCapability() => _api!.call('voiceCapability');
+  Future<Json> transcribe(List<int> audio) =>
+      _api!.call('transcribe', {'audio': base64Encode(audio)});
   Future<Json> insights(Json range) => _api!.call('insights', range);
   Future<Json> skillUsage() => _api!.call('skills');
   final _sampleTimers = <String, Timer>{};

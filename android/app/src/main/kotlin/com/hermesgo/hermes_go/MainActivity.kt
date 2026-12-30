@@ -10,6 +10,17 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    private val voice by lazy { VoiceCapture(this) }
+    override fun onStop() {
+        voice.cancel()
+        super.onStop()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 6201) voice.permissionResult()
+    }
+
     private val selectCertificate = 6297
     private var pending: MethodChannel.Result? = null
     private val vault by lazy { LoginVault(applicationContext) }
@@ -22,6 +33,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hermes_go/voice")
+            .setMethodCallHandler(voice)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hermes_go/connection")
             .setMethodCallHandler { call, result ->
                 try {

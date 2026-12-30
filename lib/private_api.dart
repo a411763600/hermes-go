@@ -6,6 +6,22 @@ import 'dart:typed_data';
 
 import 'chat_controller.dart';
 
+class VoiceBody extends UnmodifiableMapView<String, dynamic> {
+  VoiceBody(this.audio) : super(const {});
+  final Uint8List audio;
+  static const boundary = 'hermesGoVoice8a36eea2c512';
+  Uint8List encode() =>
+      (BytesBuilder()
+            ..add(
+              ascii.encode(
+                '--$boundary\r\nContent-Disposition: form-data; name="file"; filename="voice.m4a"\r\nContent-Type: audio/mp4\r\n\r\n',
+              ),
+            )
+            ..add(audio)
+            ..add(ascii.encode('\r\n--$boundary--\r\n')))
+          .takeBytes();
+}
+
 /// The transport sends this key in Idempotency-Key, not in the JSON payload.
 class PrivateChatBody extends UnmodifiableMapView<String, dynamic> {
   PrivateChatBody(
@@ -231,6 +247,13 @@ class PrivateApi implements HermesApi {
   Future<Json> call(String op, [Json args = const {}]) async {
     if (_closed) throw '连接已关闭。';
     switch (op) {
+      case 'voiceCapability':
+        return _json('api/transcribe/capability');
+      case 'transcribe':
+        return _json(
+          'api/transcribe',
+          VoiceBody(base64Decode(args['audio'] as String)),
+        );
       case 'insights':
         final query = args['days'] is int
             ? {'days': args['days'].toString()}

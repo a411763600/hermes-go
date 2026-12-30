@@ -295,6 +295,7 @@ class _Turn extends StatelessWidget {
 
 class _Composer extends StatelessWidget {
   const _Composer({
+    required this.onVoice,
     required this.input,
     required this.focus,
     required this.streaming,
@@ -302,6 +303,7 @@ class _Composer extends StatelessWidget {
     required this.onSend,
     required this.onStop,
   });
+  final VoidCallback? onVoice;
   final TextEditingController input;
   final FocusNode focus;
   final bool streaming;
@@ -351,7 +353,12 @@ class _Composer extends StatelessWidget {
                   ),
             ),
           ),
-          const SizedBox(width: 8),
+          if (onVoice != null && !streaming)
+            IconButton(
+              tooltip: '语音输入',
+              onPressed: busy ? null : onVoice,
+              icon: const Icon(Icons.mic_none_rounded),
+            ),
           ValueListenableBuilder(
             valueListenable: input,
             builder: (context, value, _) {

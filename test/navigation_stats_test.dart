@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_go/chat_controller.dart';
 import 'package:hermes_go/chat_view.dart';
@@ -14,6 +15,10 @@ class _Server implements HermesApi {
   Future<Json> call(String op, [Json args = const {}]) async {
     calls.add(op);
     switch (op) {
+      case 'voiceCapability':
+        return {'available': true, 'provider': 'local'};
+      case 'transcribe':
+        return {'transcript': '检查 Login 方法'};
       case 'list':
         return {
           'sessions': [
@@ -118,6 +123,40 @@ Future<void> _drawer(WidgetTester t) async {
 }
 
 void main() {
+  for (final cancel in [true, false]) {
+    testWidgets('voice preserves draft and respects cancellation $cancel', (
+      t,
+    ) async {
+      final server = _Server();
+      final chat = await _open(t, server);
+      await chat.selectSession('b');
+      await t.pumpAndSettle();
+      const channel = MethodChannel('hermes_go/voice');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'permission' => true,
+          'level' => 4000,
+          'stop' => Uint8List.fromList([1, 2]),
+          _ => null,
+        },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await t.enterText(find.byType(TextField), '请');
+      await t.tap(find.byTooltip('语音输入'));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      await t.pump(const Duration(seconds: 1));
+      await t.tap(find.byTooltip(cancel ? '取消语音输入' : '完成录音'));
+      await t.pumpAndSettle();
+      expect(find.text(cancel ? '请' : '请 检查 Login 方法'), findsOneWidget);
+      expect(server.calls.contains('transcribe'), !cancel);
+      expect(server.calls.contains('send'), false);
+    });
+  }
+
   testWidgets(
     'switch mid-reply, send in B, return to A with its own draft, and start a new chat',
     (t) async {

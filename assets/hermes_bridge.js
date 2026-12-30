@@ -83,10 +83,15 @@
 
   async function api(route, {query, body, key, mediaId} = {}) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 18000);
+    const timeout = setTimeout(() => controller.abort(), route==="transcribe"?120000:18000);
     try {
       const params = {...options, signal: controller.signal};
-      if (body) {
+      if(route==='transcribe'){
+        const form=new FormData();
+        form.append('file',new Blob([Uint8Array.from(atob(body.audio), c=>c.charCodeAt(0))],{type:'audio/mp4'}),'voice.m4a');
+        params.method='POST';
+        params.body=form;
+      } else if (body) {
         // Do not call WebUI's retrying api() helper. Each send is an explicit
         // intent, including on older WebUI releases that ignore Idempotency-Key.
         params.method = 'POST';
@@ -392,6 +397,8 @@
     if (onLogin()) throw signedOut();
     if (!ready || !isApp()) throw new Failure('请先连接 Hermes WebUI。');
     switch (op) {
+      case 'voiceCapability': return api('transcribe/capability');
+      case 'transcribe': return api('transcribe',{body:args});
       case 'insights': {
         const query = Number.isInteger(args.days)
           ? {days:String(args.days)} : {start:identifier(args.start), end:identifier(args.end)};

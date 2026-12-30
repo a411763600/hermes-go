@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'dart:convert' show jsonEncode;
 import 'dart:ui' as ui show ImageDescriptor, ImmutableBuffer;
 
@@ -15,6 +18,7 @@ import 'model_catalog.dart';
 part 'ui/conversation.dart';
 part 'ui/image_preview.dart';
 part 'ui/history.dart';
+part 'ui/voice.dart';
 part 'ui/insights.dart';
 part 'ui/model_picker.dart';
 
@@ -145,6 +149,49 @@ class _ChatViewState extends State<ChatView> {
     }
     if (n is ScrollEndNotification && _follow) _pinToLatest();
     return false;
+  }
+
+  Future<void> _dictate() async {
+    final owner = chat;
+    final key = owner.draftKey;
+    final revision = owner.identityRevision;
+    final original = _input.text;
+    bool valid() =>
+        mounted &&
+        owner == chat &&
+        key == owner.draftKey &&
+        revision == owner.identityRevision &&
+        !owner.streaming &&
+        !owner.busy;
+    _focus.unfocus();
+    final result = await showModalBottomSheet<(String, bool)>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      enableDrag: false,
+      builder: (_) => _VoiceSheet(
+        chat: owner,
+        valid: valid,
+        hasDraft: original.trim().isNotEmpty,
+      ),
+    );
+    if (!mounted || result == null || !valid()) return;
+    final before = _input.text;
+    final text = before.isEmpty
+        ? result.$1
+        : '$before${before.endsWith(' ') || before.endsWith('\n') ? '' : ' '}${result.$1}';
+    _input.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    if (result.$2 &&
+        before.isEmpty &&
+        original.isEmpty &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      await _send();
+    } else {
+      _focus.requestFocus();
+    }
   }
 
   Future<void> _send() async {
@@ -373,6 +420,7 @@ class _ChatViewState extends State<ChatView> {
                             ),
                           ),
                         _Composer(
+                          onVoice: chat.demo ? null : _dictate,
                           input: _input,
                           focus: _focus,
                           streaming: chat.streaming,

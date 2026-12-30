@@ -122,12 +122,20 @@ class PrivateSession {
         if (body is PrivateChatBody) {
           req.headers.set('Idempotency-Key', body.idempotencyKey);
         }
-        final bytes = utf8.encode(jsonEncode(body));
+        if (body is VoiceBody) {
+          req.headers.set(
+            HttpHeaders.contentTypeHeader,
+            'multipart/form-data; boundary=${VoiceBody.boundary}',
+          );
+        }
+        final bytes = body is VoiceBody
+            ? body.encode()
+            : utf8.encode(jsonEncode(body));
         req.contentLength = bytes.length;
         req.add(bytes);
       }
       final res = await req.close().timeout(
-        _limit,
+        body is VoiceBody ? const Duration(seconds: 120) : _limit,
         onTimeout: () {
           req.abort();
           throw TimeoutException('HTTP');
