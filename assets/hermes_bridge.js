@@ -57,7 +57,7 @@
   async function readImage(res, id) {
     const limit = 12 * 1024 * 1024;
     const type = res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
-    if (!['image/png','image/jpeg','image/gif','image/webp','image/bmp','application/octet-stream'].includes(type)
+    if (!['image/png','image/jpeg','image/gif','image/webp','image/bmp','audio/mp4','audio/x-m4a','video/mp4','application/octet-stream'].includes(type)
       || Number(res.headers.get('Content-Length')) > limit || !res.body) {
       await res.body?.cancel();
       throw invalid();
@@ -83,12 +83,16 @@
 
   async function api(route, {query, body, key, mediaId} = {}) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), route==="transcribe"?120000:18000);
+    const timeout = setTimeout(() => controller.abort(), (route==="transcribe"||route==="upload")?120000:18000);
     try {
       const params = {...options, signal: controller.signal};
-      if(route==='transcribe'){
+      if(route==='transcribe'||route==='upload'){
         const form=new FormData();
-        form.append('file',new Blob([Uint8Array.from(atob(body.audio), c=>c.charCodeAt(0))],{type:'audio/mp4'}),'voice.m4a');
+        const upload=route==='upload';
+        if(upload) form.append('session_id',body.sessionId);
+        const raw=atob(body.audio), bytes=new Uint8Array(raw.length);
+        for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+        form.append('file',new Blob([bytes],{type:upload?'application/octet-stream':'audio/mp4'}),upload?body.name:'voice.m4a');
         params.method='POST';
         params.body=form;
       } else if (body) {
@@ -101,7 +105,7 @@
       }
       const res = await window.fetch(endpoint(route, query), params);
       checkResponse(res);
-      if (route === 'media') return await readImage(res, mediaId);
+      if (route === 'media'||route==='file/raw') return await readImage(res, mediaId);
       if (!res.headers.get('Content-Type')?.includes('application/json')) throw invalid();
       const payload = await res.json();
       if (!payload || typeof payload !== 'object' || payload.error) throw invalid();
@@ -193,7 +197,10 @@
         ...(row._media_snapshots && typeof row._media_snapshots === 'object'
           ? {snapshots:row._media_snapshots} : {})});
       else if (row.attachments?.length) messages.push({role: row.role, text: '［附件，请在 WebUI 查看］'});
-      if(row.role === 'user') turn = messages.at(-1)?.role === 'user' ? messages.at(-1) : null;
+      if(row.role === 'user'){
+        turn=messages[messages.length-1]?.role==='user'?messages[messages.length-1]:null;
+        if(turn && Array.isArray(row.attachments))turn.files=row.attachments.filter(n=>typeof n==='string' && /^[^/\\\x00-\x1f]{1,230}\.[a-zA-Z0-9]{1,12}$/.test(n)).slice(0,20);
+      }
     }
     return messages;
   }
@@ -398,6 +405,7 @@
     if (!ready || !isApp()) throw new Failure('请先连接 Hermes WebUI。');
     switch (op) {
       case 'voiceCapability': return api('transcribe/capability');
+      case 'upload': return api('upload',{body:args});
       case 'transcribe': return api('transcribe',{body:args});
       case 'insights': {
         const query = Number.isInteger(args.days)
@@ -408,6 +416,7 @@
         return api('skills/usage');
       case 'media': {
         const path = identifier(args.path);
+        if(args.voice===true && /^go-voice-[0-9]+-[0-9]+\.m4a$/.test(path)) return api('file/raw',{query:{path,session_id:identifier(args.sessionId)},mediaId:id});
         if (path.length>4096 || !/^(?:\/(?!\/)|[a-z]:[\\/])/i.test(path)
           || /[\x00-\x1f\x7f]|[\\/]\.\.([\\/]|$)/.test(path)
           || !/\.(png|jpe?g|gif|webp|bmp)$/i.test(path)) throw invalid();
@@ -475,6 +484,7 @@
         // session, never a potentially different tab's current selections.
         const data = await api('chat/start', {key: args.key, body: {
           session_id: sessionId, message: args.text, goal_continuation_id: '', ...route(args),
+          ...(Array.isArray(args.attachments)?{attachments:args.attachments}:{}),
         }});
         if (!present(data.stream_id) || (data.session_id && data.session_id !== sessionId)) throw invalid();
         return {streamId: data.stream_id};

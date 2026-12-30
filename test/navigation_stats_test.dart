@@ -15,6 +15,8 @@ class _Server implements HermesApi {
   Future<Json> call(String op, [Json args = const {}]) async {
     calls.add(op);
     switch (op) {
+      case 'upload':
+        return {'filename': args['name'], 'path': '/tmp/${args['name']}'};
       case 'voiceCapability':
         return {'available': true, 'provider': 'local'};
       case 'transcribe':
@@ -123,6 +125,50 @@ Future<void> _drawer(WidgetTester t) async {
 }
 
 void main() {
+  for (final mode in ['text', 'cancel', 'raw']) {
+    testWidgets('hold to record $mode', (t) async {
+      final server = _Server();
+      final chat = await _open(t, server);
+      await chat.selectSession('b');
+      await t.pumpAndSettle();
+      const channel = MethodChannel('hermes_go/voice');
+      final m =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      m.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'permission' => true,
+          'level' => 4200,
+          'stop' => Uint8List.fromList([1, 2]),
+          _ => null,
+        },
+      );
+      addTearDown(() => m.setMockMethodCallHandler(channel, null));
+      if (mode == 'raw') {
+        await t.tap(find.byTooltip('切换语音消息'));
+        await t.pumpAndSettle();
+      }
+      final gesture = await t.startGesture(
+        t.getCenter(find.text(mode == 'raw' ? '按住 说话' : '可按住 转文字')),
+      );
+      await t.pump(const Duration(milliseconds: 650));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      expect(find.text('正在录音'), findsOneWidget);
+      if (mode == 'cancel') {
+        await gesture.moveBy(const Offset(0, -100));
+        await t.pump();
+        expect(find.text('松开取消'), findsOneWidget);
+      }
+      await gesture.up();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      expect(server.calls.contains('transcribe'), mode != 'cancel');
+      expect(server.calls.contains('upload'), mode == 'raw');
+      expect(server.calls.contains('send'), mode == 'raw');
+      if (mode == 'text') expect(find.text('检查 Login 方法'), findsOneWidget);
+    });
+  }
   for (final cancel in [true, false]) {
     testWidgets('voice preserves draft and respects cancellation $cancel', (
       t,
@@ -145,6 +191,7 @@ void main() {
       );
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await t.enterText(find.byType(TextField), '请');
+      await t.pump();
       await t.tap(find.byTooltip('语音输入'));
       await t.pump();
       await t.pump(const Duration(seconds: 1));

@@ -7,14 +7,17 @@ import 'dart:typed_data';
 import 'chat_controller.dart';
 
 class VoiceBody extends UnmodifiableMapView<String, dynamic> {
-  VoiceBody(this.audio) : super(const {});
+  VoiceBody(this.audio, {this.session, this.name = 'voice.m4a'})
+    : super(const {});
+  final String? session;
+  final String name;
   final Uint8List audio;
   static const boundary = 'hermesGoVoice8a36eea2c512';
   Uint8List encode() =>
       (BytesBuilder()
             ..add(
-              ascii.encode(
-                '--$boundary\r\nContent-Disposition: form-data; name="file"; filename="voice.m4a"\r\nContent-Type: audio/mp4\r\n\r\n',
+              utf8.encode(
+                '${session == null ? '' : '--$boundary\r\nContent-Disposition: form-data; name="session_id"\r\n\r\n$session\r\n'}--$boundary\r\nContent-Disposition: form-data; name="file"; filename="$name"\r\nContent-Type: ${session == null ? "audio/mp4" : "application/octet-stream"}\r\n\r\n',
               ),
             )
             ..add(audio)
@@ -150,6 +153,16 @@ List<Json> _transcript(Json session) {
     }
     messages.add({
       'role': role,
+      if (role == 'user' && row['attachments'] is List)
+        'files': (row['attachments'] as List)
+            .whereType<String>()
+            .where(
+              (n) =>
+                  RegExp(r'^[^/\\\x00-\x1f]{1,230}\.[a-zA-Z0-9]{1,12}$')
+                      .hasMatch(n),
+            )
+            .take(20)
+            .toList(),
       'text': text,
       if (row['_media_snapshots'] is Json) 'snapshots': row['_media_snapshots'],
     });
@@ -190,9 +203,10 @@ class PrivateApi implements HermesApi {
 
   Future<Json> _media(Json args) async {
     final path = _id(args['path']);
-    if (!localImagePath(path)) throw _invalid;
+    final voice = args['voice'] == true;
+    if (voice ? !voiceFile(path) : !localImagePath(path)) throw _invalid;
     final uri = Uri(
-      path: 'api/media',
+      path: voice ? 'api/file/raw' : 'api/media',
       queryParameters: {
         'path': path,
         'session_id': _id(args['sessionId']),
@@ -203,6 +217,9 @@ class PrivateApi implements HermesApi {
     final type = response.headers.contentType?.mimeType;
     if (response.contentLength > imageByteLimit ||
         !const {
+          'audio/mp4',
+          'audio/x-m4a',
+          'video/mp4',
           'image/png',
           'image/jpeg',
           'image/webp',
@@ -249,6 +266,15 @@ class PrivateApi implements HermesApi {
     switch (op) {
       case 'voiceCapability':
         return _json('api/transcribe/capability');
+      case 'upload':
+        return _json(
+          'api/upload',
+          VoiceBody(
+            base64Decode(args['audio'] as String),
+            name: _id(args['name']),
+            session: _id(args['sessionId']),
+          ),
+        );
       case 'transcribe':
         return _json(
           'api/transcribe',
@@ -338,7 +364,10 @@ class PrivateApi implements HermesApi {
         // No automatic write retries, including on servers without key support.
         final data = await _json(
           'api/chat/start',
-          PrivateChatBody(key, id, _id(args['text']), _route(args)),
+          PrivateChatBody(key, id, _id(args['text']), {
+            ..._route(args),
+            if (args['attachments'] is List) 'attachments': args['attachments'],
+          }),
         );
         if (data['session_id'] != null && data['session_id'] != id) {
           throw _invalid;

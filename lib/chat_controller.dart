@@ -24,8 +24,25 @@ bool localImagePath(String path) =>
     !RegExp(r'[\x00-\x1f\x7f]|[\\/]\.\.([\\/]|$)').hasMatch(path) &&
     RegExp(r'\.(png|jpe?g|webp|gif|bmp)$', caseSensitive: false).hasMatch(path);
 
+bool voiceFile(String name) =>
+    RegExp(r'^go-voice-[0-9]+-[0-9]+\.m4a$').hasMatch(name);
+
+class PendingFile {
+  PendingFile(this.name, this.bytes);
+  final String name;
+  final Uint8List bytes;
+  Json? uploaded;
+  String? session;
+}
+
 class ChatMessage {
-  const ChatMessage(this.role, this.text, [this.snapshots = const {}]);
+  const ChatMessage(
+    this.role,
+    this.text, [
+    this.snapshots = const {},
+    this.files = const [],
+  ]);
+  final List<String> files;
   final Json snapshots;
   final String role;
   final String text;
@@ -137,6 +154,18 @@ class ChatController extends ChangeNotifier {
 
   void _emit() {
     if (!_disposed) notifyListeners();
+  }
+
+  Future<Uint8List> voiceBytes(String name) async {
+    final id = activeId;
+    if (id == null || !voiceFile(name)) throw '语音不可用';
+    final data = await _api!.call('media', {
+      'sessionId': id,
+      'path': name,
+      'voice': true,
+    });
+    if (activeId != id) throw '会话已切换';
+    return data['bytes'] as Uint8List;
   }
 
   Future<Uint8List> loadImage(String id, String path, String? snap) async {
@@ -436,6 +465,14 @@ class ChatController extends ChangeNotifier {
           msg['role'],
           msg['text'],
           msg['snapshots'] is Json ? msg['snapshots'] : const {},
+          [
+            if (msg['files'] is List)
+              for (final f in (msg['files'] as List).take(20))
+                if (f is String)
+                  f
+                else if (f is Map && f['name'] is String)
+                  f['name'] as String,
+          ],
         ),
     ];
     if (_settlingTicket == ticket &&
@@ -527,7 +564,11 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<void> send(String text, {void Function(Object key)? onUnsent}) async {
+  Future<void> send(
+    String text, {
+    List<PendingFile> files = const [],
+    void Function(Object key)? onUnsent,
+  }) async {
     text = text.trim();
     if (_disposed || text.isEmpty || busy || streaming) return;
     if (_readOnly || _uncertain) {
@@ -586,11 +627,50 @@ class ChatController extends ChangeNotifier {
           throw '服务器采用了其他模型，消息未发送。请核对模型后再发送。';
         }
       }
-      if (_current(ticket)) messages = [...messages, ChatMessage('user', text)];
+      final attachments = <Json>[];
+      for (final f in files) {
+        if (!_current(ticket) || connection != _connectionEpoch) {
+          throw '会话已切换，上传已停止。';
+        }
+        status = '上传附件 ${attachments.length + 1}/${files.length} · ${f.name}';
+        _emit();
+        if (f.session != id || f.uploaded == null) {
+          final uploaded = await _api!.call('upload', {
+            'name': f.name,
+            'audio': base64Encode(f.bytes),
+            'sessionId': id,
+          });
+          if (uploaded['filename'] is! String || uploaded['path'] is! String) {
+            throw '上传失败，请重试。';
+          }
+          f.session = id;
+          f.uploaded = {
+            'name': uploaded['filename'],
+            'path': uploaded['path'],
+            'size': uploaded['size'],
+            'mime': uploaded['mime'],
+            'is_image': uploaded['is_image'] == true,
+          };
+        }
+        attachments.add(f.uploaded!);
+      }
+      if (files.isNotEmpty &&
+          (!_current(ticket) || connection != _connectionEpoch)) {
+        throw '会话已切换，附件未发送。';
+      }
+      if (_current(ticket)) {
+        messages = [
+          ...messages,
+          ChatMessage('user', text, const {}, [
+            for (final a in attachments) a['name'] as String,
+          ]),
+        ];
+      }
       posted = true;
       final post = _api!.call('send', {
         'sessionId': id,
         'text': text,
+        if (attachments.isNotEmpty) 'attachments': attachments,
         'key': 'go-${_key()}',
         ...?model?.route,
       });

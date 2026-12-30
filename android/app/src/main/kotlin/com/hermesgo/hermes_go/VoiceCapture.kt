@@ -47,7 +47,7 @@ class VoiceCapture(private val host: Activity) : MethodChannel.MethodCallHandler
                     r.setAudioSamplingRate(16000)
                     r.setAudioEncodingBitRate(48000)
                     r.setAudioChannels(1)
-                    r.setMaxDuration(95000)
+                    r.setMaxDuration(185000)
                     r.setOutputFile(file.absolutePath)
                     r.prepare()
                     r.start()
@@ -56,7 +56,7 @@ class VoiceCapture(private val host: Activity) : MethodChannel.MethodCallHandler
                 "level" -> result.success(checkNotNull(recorder).maxAmplitude)
                 "stop" -> {
                     checkNotNull(recorder).stop()
-                    check(file.length() in 1L..1000000L)
+                    check(file.length() in 1L..2000000L)
                     val bytes = file.readBytes()
                     cancel()
                     result.success(bytes)

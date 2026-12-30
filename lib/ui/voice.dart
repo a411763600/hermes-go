@@ -2,10 +2,15 @@ part of '../chat_view.dart';
 
 class _VoiceSheet extends StatefulWidget {
   const _VoiceSheet({
+    super.key,
+    this.raw = false,
+    this.finish,
     required this.chat,
     required this.valid,
     required this.hasDraft,
   });
+  final bool raw;
+  final void Function(String?, PendingFile?)? finish;
   final ChatController chat;
   final bool Function() valid;
   final bool hasDraft;
@@ -19,6 +24,21 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
   SharedPreferencesAsync get prefs => SharedPreferencesAsync();
   int ticks = 0;
   bool limitReached = false;
+  bool sliding = false;
+  bool get held => widget.finish != null;
+  void slide(bool v) {
+    if (mounted && !closed && sliding != v) setState(() => sliding = v);
+  }
+
+  void release(bool cancel) {
+    if (closed || limitReached) return;
+    if (cancel || sliding || phase != '正在录音') {
+      _cancel();
+      return;
+    }
+    _stop();
+  }
+
   final bars = List<double>.filled(30, 0, growable: true);
   Timer? timer;
   Uint8List? audio;
@@ -63,6 +83,10 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
   void _cancel() {
     if (closed) return;
     _clean();
+    if (held) {
+      widget.finish!(null, null);
+      return;
+    }
     if (ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
   }
 
@@ -92,7 +116,7 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
         auto = false;
       }
       if (!valid) return;
-      if (!await _local()) {
+      if (!held && !await _local()) {
         _fail('服务器本地识别不可用，请检查 WebUI 语音设置。');
         return;
       }
@@ -118,7 +142,7 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
           return;
         }
         ticks = tick.tick;
-        if (ticks >= 900) {
+        if (ticks >= 1800) {
           limitReached = true;
           _stop();
           return;
@@ -183,7 +207,17 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
         return;
       }
       if (!mounted) return;
+      final clip = held && widget.raw && !limitReached
+          ? PendingFile(
+              'go-voice-${DateTime.now().microsecondsSinceEpoch}-${(ticks / 10).ceil()}.m4a',
+              audio!,
+            )
+          : null;
       _clean();
+      if (held) {
+        widget.finish!(transcript, clip);
+        return;
+      }
       Navigator.pop(context, (
         transcript,
         !limitReached && auto && !widget.hasDraft,
@@ -220,7 +254,7 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                if (recording)
+                if (recording && (!held || error != null))
                   IconButton.filled(
                     tooltip: '完成录音',
                     onPressed: _stop,
@@ -252,34 +286,49 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
                 ),
               ),
               Text(
-                '$time / 01:30',
+                '$time / 03:00',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('识别后自动发送'),
-                subtitle: Text(widget.hasDraft ? '已有草稿，本次只追加文字' : '仅在输入框为空时生效'),
-                value: auto,
-                onChanged: (value) async {
-                  setState(() => auto = value);
-                  try {
-                    await prefs.setBool(setting, value);
-                  } catch (_) {
-                    if (mounted) setState(() => auto = false);
-                  }
-                },
-              ),
-              Text(
-                auto && !widget.hasDraft
-                    ? '点 ✓ 后识别并发送，满 90 秒仅填入文字'
-                    : '点 ✓ 后填入输入框，可编辑',
-                style: TextStyle(color: c.primary),
-              ),
+              if (held)
+                Text(
+                  sliding
+                      ? '松开取消'
+                      : widget.raw
+                      ? '松开发送原始语音和文字 · 上滑取消'
+                      : '松开转文字 · 上滑取消',
+                  style: TextStyle(color: sliding ? c.error : c.primary),
+                )
+              else ...[
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('识别后自动发送'),
+                  subtitle: Text(
+                    widget.hasDraft ? '已有草稿，本次只追加文字' : '仅在输入框为空时生效',
+                  ),
+                  value: auto,
+                  onChanged: (value) async {
+                    setState(() => auto = value);
+                    try {
+                      await prefs.setBool(setting, value);
+                    } catch (_) {
+                      if (mounted) setState(() => auto = false);
+                    }
+                  },
+                ),
+                Text(
+                  auto && !widget.hasDraft
+                      ? '点 ✓ 后识别并发送，满 180 秒仅填入文字'
+                      : '点 ✓ 后填入输入框，可编辑',
+                  style: TextStyle(color: c.primary),
+                ),
+              ],
             ] else if (error != null) ...[
               Text(error!, style: TextStyle(color: c.error)),
               TextButton(
-                onPressed: audio == null ? _start : _upload,
-                child: Text(audio == null ? '重新尝试' : '重试识别'),
+                onPressed: audio == null ? (held ? _cancel : _start) : _upload,
+                child: Text(
+                  audio == null ? (held ? '重新按住录音' : '重新尝试') : '重试识别',
+                ),
               ),
             ] else ...[
               const SizedBox(height: 16),

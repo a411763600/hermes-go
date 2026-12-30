@@ -295,100 +295,232 @@ class _Turn extends StatelessWidget {
 
 class _Composer extends StatelessWidget {
   const _Composer({
-    required this.onVoice,
     required this.input,
     required this.focus,
-    required this.streaming,
+    required this.onVoice,
     required this.busy,
+    required this.streaming,
     required this.onSend,
     required this.onStop,
+    required this.pick,
+    required this.toggle,
+    required this.hold,
+    required this.release,
+    required this.move,
+    required this.raw,
+    required this.hasFiles,
   });
-  final VoidCallback? onVoice;
   final TextEditingController input;
   final FocusNode focus;
-  final bool streaming;
-  final bool busy;
-  final VoidCallback onSend;
-  final VoidCallback onStop;
-
+  final VoidCallback? onVoice;
+  final bool busy, streaming, raw, hasFiles;
+  final VoidCallback onSend, onStop, pick, toggle, hold;
+  final ValueChanged<bool> move, release;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final demo = onVoice == null;
     final height =
         MediaQuery.sizeOf(context).height -
         MediaQuery.viewInsetsOf(context).bottom;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-      padding: const EdgeInsets.fromLTRB(18, 5, 5, 5),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(29),
-        border: Border.all(color: colors.outlineVariant),
-        color: colors.surfaceContainerLow,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Expanded(
-            child: TextField(
-              controller: input,
-              focusNode: focus,
-              minLines: 1,
-              maxLines: height < 365 ? 2 : 5,
-              textInputAction: TextInputAction.newline,
-              keyboardType: TextInputType.multiline,
-              style: TextStyle(
-                fontSize: 16,
-                height: 1.5,
-                color: colors.onSurface,
-              ),
-              decoration:
-                  InputDecoration.collapsed(
-                    hintText: '发消息给 Hermes',
-                    hintStyle: TextStyle(
-                      fontSize: 16,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ).copyWith(
-                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+    return ListenableBuilder(
+      listenable: Listenable.merge([input, focus]),
+      builder: (context, _) {
+        final empty = input.text.isEmpty;
+        final send = !raw && (input.text.trim().isNotEmpty || hasFiles);
+        final ready = !busy && !streaming && !demo;
+        final hint = !demo && empty && !focus.hasFocus;
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            border: Border(
+              top: BorderSide(color: colors.outlineVariant, width: .5),
+            ),
+          ),
+          child: Row(
+            children: [
+              if (!demo)
+                IconButton(
+                  tooltip: raw ? '键盘输入' : '切换语音消息',
+                  onPressed: ready ? toggle : null,
+                  icon: _RoundGlyph(
+                    raw ? Icons.keyboard_outlined : Icons.volume_up_outlined,
                   ),
-            ),
-          ),
-          if (onVoice != null && !streaming)
-            IconButton(
-              tooltip: '语音输入',
-              onPressed: busy ? null : onVoice,
-              icon: const Icon(Icons.mic_none_rounded),
-            ),
-          ValueListenableBuilder(
-            valueListenable: input,
-            builder: (context, value, _) {
-              final canSend = !busy && value.text.trim().isNotEmpty;
-              return IconButton.filled(
-                tooltip: streaming ? '停止生成' : '发送',
-                onPressed: streaming ? onStop : (canSend ? onSend : null),
-                style: IconButton.styleFrom(
-                  backgroundColor: colors.onSurface,
-                  foregroundColor: colors.surface,
-                  fixedSize: const Size.square(42),
                 ),
-                icon: busy && !streaming
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        streaming
-                            ? Icons.stop_rounded
-                            : Icons.arrow_upward_rounded,
-                        size: 24,
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onLongPressStart: ready && (empty || raw)
+                      ? (_) => hold()
+                      : null,
+                  onLongPressMoveUpdate: ready && (empty || raw)
+                      ? (e) => move(e.offsetFromOrigin.dy < -55)
+                      : null,
+                  onLongPressEnd: ready && (empty || raw)
+                      ? (_) => release(false)
+                      : null,
+                  onLongPressCancel: ready && (empty || raw)
+                      ? () => release(true)
+                      : null,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 46),
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(raw ? 28 : 8),
+                      border: Border.all(
+                        color: colors.outlineVariant,
+                        width: .5,
                       ),
-              );
-            },
+                    ),
+                    child: raw
+                        ? const Center(
+                            child: Text(
+                              '按住 说话',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          )
+                        : Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              TextField(
+                                controller: input,
+                                focusNode: focus,
+                                enableInteractiveSelection: !empty || demo,
+                                minLines: 1,
+                                maxLines: height < 365 ? 2 : 5,
+                                cursorColor: const Color(0xff07c160),
+                                keyboardType: TextInputType.multiline,
+                                textInputAction: TextInputAction.newline,
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  height: 1.4,
+                                  color: colors.onSurface,
+                                ),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  filled: false,
+                                  hintText: demo ? '发消息给 Hermes' : null,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    vertical: 11,
+                                    horizontal: 12,
+                                  ),
+                                  suffixIcon: focus.hasFocus && ready
+                                      ? IconButton(
+                                          tooltip: '语音输入',
+                                          onPressed: onVoice,
+                                          icon: const Icon(
+                                            Icons.mic_none_rounded,
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                              ),
+                              if (empty && ready)
+                                Positioned.fill(
+                                  right: focus.hasFocus ? 48 : 0,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () {
+                                      if (focus.hasFocus) {
+                                        SystemChannels.textInput
+                                            .invokeMethod<void>(
+                                              'TextInput.show',
+                                            );
+                                      } else {
+                                        focus.requestFocus();
+                                      }
+                                    },
+                                  ),
+                                ),
+                              if (hint)
+                                IgnorePointer(
+                                  child: Text(
+                                    '可按住 转文字',
+                                    style: TextStyle(
+                                      color: colors.onSurfaceVariant.withValues(
+                                        alpha: .56,
+                                      ),
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                  ),
+                ),
+              ),
+              if (streaming)
+                IconButton.filled(
+                  tooltip: '停止生成',
+                  onPressed: onStop,
+                  icon: const Icon(Icons.stop_rounded),
+                )
+              else if (busy)
+                const Padding(
+                  padding: EdgeInsets.all(13),
+                  child: SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              else if (send || demo)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  child: Tooltip(
+                    message: '发送',
+                    child: FilledButton(
+                      onPressed: send ? onSend : null,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xff078c57),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(54, 38),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                      ),
+                      child: const Text('发送'),
+                    ),
+                  ),
+                )
+              else
+                IconButton(
+                  tooltip: '更多',
+                  onPressed: pick,
+                  icon: const _RoundGlyph(Icons.add),
+                ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
+}
+
+class _RoundGlyph extends StatelessWidget {
+  const _RoundGlyph(this.icon);
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 31,
+    height: 31,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      border: Border.all(
+        width: 1.9,
+        color:
+            IconTheme.of(context).color ??
+            Theme.of(context).colorScheme.onSurface,
+      ),
+    ),
+    child: Icon(icon, size: 22),
+  );
 }
 
 class _ErrorNotice extends StatelessWidget {

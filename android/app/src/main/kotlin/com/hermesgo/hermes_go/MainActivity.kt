@@ -10,9 +10,11 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    private val filesBridge by lazy { Attachments(this) }
     private val voice by lazy { VoiceCapture(this) }
     override fun onStop() {
         voice.cancel()
+        filesBridge.stop()
         super.onStop()
     }
 
@@ -33,6 +35,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hermes_go/files")
+            .setMethodCallHandler(filesBridge)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hermes_go/voice")
             .setMethodCallHandler(voice)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hermes_go/connection")
@@ -80,6 +84,10 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Android activity result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 6308) {
+            filesBridge.selected(resultCode, data)
+            return
+        }
         if (requestCode != selectCertificate) {
             super.onActivityResult(requestCode, resultCode, data)
             return

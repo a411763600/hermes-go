@@ -142,7 +142,7 @@ class WebApi implements HermesApi {
     // The JS HTTP timeout is 18s. Local acknowledgements require no server.
     final seconds = switch (op) {
       'attach' || 'watch' || 'unwatch' => 4,
-      'transcribe' => 125,
+      'transcribe' || 'upload' => 125,
       'open' => 25,
       _ => 21,
     };
