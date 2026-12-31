@@ -125,6 +125,49 @@ Future<void> _drawer(WidgetTester t) async {
 }
 
 void main() {
+  for (final action in ['拍照', '相册', '附件']) {
+    testWidgets(
+      'select $action, remove one item, send remaining with caption',
+      (t) async {
+        final server = _Server();
+        final chat = await _open(t, server);
+        await chat.selectSession('b');
+        await t.pumpAndSettle();
+        const channel = MethodChannel('hermes_go/files');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(
+            call.method,
+            {'拍照': 'camera', '相册': 'album', '附件': 'file'}[action],
+          );
+          return [
+            for (final name in ['a.txt', '文档.pdf'])
+              {
+                'name': name,
+                'bytes': Uint8List.fromList([65]),
+              },
+          ];
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await t.tap(find.byTooltip('更多'));
+        await t.pumpAndSettle();
+        await t.tap(find.text(action));
+        await t.pumpAndSettle();
+        expect(find.text('文档.pdf'), findsOneWidget);
+        await t.tap(find.byTooltip('移除附件').first);
+        await t.pumpAndSettle();
+        await t.enterText(find.byType(TextField), '读一下');
+        await t.pump();
+        await t.tap(find.byTooltip('发送'));
+        await t.pump();
+        expect(server.calls.where((s) => s == 'upload').length, 1);
+        expect(chat.messages.last.files, ['文档.pdf']);
+        expect(chat.messages.last.text, '读一下');
+      },
+    );
+  }
+
   for (final mode in ['text', 'cancel', 'raw']) {
     testWidgets('hold to record $mode', (t) async {
       final server = _Server();
