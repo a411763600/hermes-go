@@ -172,6 +172,11 @@ def chat(server, prefix=''):
             adb('shell','input','swipe',w//2,h//3,w//2,h*4//5,400)
             return find('执行记录')
     tap(timeline_header())
+    if prefix:
+        # Expansion pushes the timeline above the fold when following the latest message.
+        time.sleep(1)
+        adb('shell','input','swipe',w//2,h//3,w//2,h*4//5,240)
+        time.sleep(1)
     tap(find('执行命令', scroll=True))
     find('/workspace/demo', scroll=True)
     capture(prefix+'tools')
